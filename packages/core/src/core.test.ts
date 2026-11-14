@@ -3,6 +3,7 @@ import { normalizePhone, normalizeDomain, normalizeAddress, GENERIC_DOMAINS } fr
 import { generateDedupeKey } from "./dedupe";
 import { calculateLeadScore } from "./scoring";
 import { Budget, BudgetExceeded } from "./budget";
+import { extractAutoCustomFields, humanizeFieldKey, mergeDiscoveredDefinitions } from "./field-discovery";
 import type { LeadCandidate } from "./types";
 
 describe("normalize", () => {
@@ -78,6 +79,65 @@ describe("lead scoring", () => {
     const { score } = calculateLeadScore({ name: "", niche: "x", signals: [] });
     expect(score).toBeGreaterThanOrEqual(0);
     expect(score).toBeLessThanOrEqual(100);
+  });
+});
+
+describe("field discovery (auto-capture of unmapped raw fields)", () => {
+  it("captures every raw field not already covered by an explicit mapping", () => {
+    const payload = { name: "Glow Aesthetics", page_likes: 1200, facebook_page_id: "123", adCreativeBody: "Book now!" };
+    const mappings = { name: "name" }; // "name" is already consumed structurally
+    const { autoFields, discoveredKeys } = extractAutoCustomFields(payload, mappings);
+
+    expect(discoveredKeys.sort()).toEqual(["adCreativeBody", "facebook_page_id", "page_likes"].sort());
+    expect(autoFields).toEqual({
+      page_likes: 1200,
+      facebook_page_id: "123",
+      adCreativeBody: "Book now!",
+    });
+    expect(autoFields.name).toBeUndefined();
+  });
+
+  it("drops null and empty values, and oversized structured values, rather than storing junk", () => {
+    const payload = {
+      empty_string: "",
+      null_field: null,
+      huge_object_blob: { nested: "x".repeat(5000) }, // oversized object -> dropped (a truncated JSON blob is useless)
+      long_text: "y".repeat(2500), // long but plain string -> kept, truncated (ad copy etc. is still useful clipped)
+      keeper: "fine",
+    };
+    const { autoFields, discoveredKeys } = extractAutoCustomFields(payload, {});
+    expect(discoveredKeys.sort()).toEqual(["keeper", "long_text"].sort());
+    expect(autoFields.keeper).toBe("fine");
+    expect(autoFields.long_text).toHaveLength(2001); // 2000 chars + the truncation ellipsis
+    expect(autoFields.huge_object_blob).toBeUndefined();
+  });
+
+  it("humanizes raw keys into readable labels", () => {
+    expect(humanizeFieldKey("adCreativeBody")).toBe("Ad Creative Body");
+    expect(humanizeFieldKey("facebook_page_id")).toBe("Facebook Page Id");
+    expect(humanizeFieldKey("page-likes")).toBe("Page Likes");
+  });
+
+  it("registers newly-seen keys without duplicating already-known ones", () => {
+    const existing = [
+      { key: "page_likes", label: "Page Likes", autoDiscovered: true, firstSeenAt: "2026-01-01T00:00:00Z", sampleValue: 500 },
+    ];
+    const discovered = new Map<string, unknown>([
+      ["page_likes", 999], // already known - must not duplicate or overwrite the original sample
+      ["facebook_page_id", "123"], // new
+    ]);
+    const merged = mergeDiscoveredDefinitions(existing, discovered);
+    expect(merged).toHaveLength(2);
+    expect(merged.find((d) => d.key === "page_likes")?.sampleValue).toBe(500);
+    expect(merged.find((d) => d.key === "facebook_page_id")).toBeTruthy();
+  });
+
+  it("returns the same array reference when nothing new was discovered (cheap no-op check)", () => {
+    const existing = [
+      { key: "page_likes", label: "Page Likes", autoDiscovered: true, firstSeenAt: "2026-01-01T00:00:00Z", sampleValue: 500 },
+    ];
+    const merged = mergeDiscoveredDefinitions(existing, new Map([["page_likes", 999]]));
+    expect(merged).toBe(existing);
   });
 });
 

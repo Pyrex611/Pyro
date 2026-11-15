@@ -8,6 +8,7 @@ import {
   mapFacebookAdsItems,
   mapLinkedinJobsItems,
   mapGoogleSearchItems,
+  mapSerpLeadItems,
   mapGooglePlacesItems,
 } from "@/lib/providers/apify";
 
@@ -86,6 +87,14 @@ export async function POST(_req: NextRequest, { params }: { params: { id: string
       candidates = out.candidates;
     } else if (toolId === "google-search") {
       const out = mapGoogleSearchItems(items, input.queries || "search");
+      rawRecords = out.rawRecords;
+      candidates = out.candidates;
+    } else if (toolId === "serp-leads") {
+      const queryList = String(input.queries || "search")
+        .split(/\r?\n/)
+        .map((q: string) => q.trim())
+        .filter(Boolean);
+      const out = mapSerpLeadItems(items, queryList);
       rawRecords = out.rawRecords;
       candidates = out.candidates;
     } else {

@@ -6,6 +6,7 @@ import {
   mapFacebookAdsItems,
   mapLinkedinJobsItems,
   mapGoogleSearchItems,
+  mapSerpLeadItems,
   mapGooglePlacesItems,
 } from "@/lib/providers/apify";
 
@@ -54,6 +55,13 @@ export async function POST(_req: NextRequest, { params }: { params: { id: string
     } else if (toolId === "google-search") {
       const out = mapGoogleSearchItems(items, run.input?.queries || "Search");
       candidates = out.candidates;
+    } else if (toolId === "serp-leads") {
+      const queryList = String(run.input?.queries || "Search")
+        .split(/\r?\n/)
+        .map((q: string) => q.trim())
+        .filter(Boolean);
+      const out = mapSerpLeadItems(items, queryList);
+      candidates = out.candidates;
     } else {
       const out = mapGooglePlacesItems(items, run.input?.keyword || "healthcare");
       candidates = out.candidates;
@@ -74,11 +82,28 @@ export async function POST(_req: NextRequest, { params }: { params: { id: string
       [dedupedCount, runId]
     );
 
+    // 6. Report which raw fields are now available but not yet mapped to a named
+    // column, so re-parsing old (already-paid-for) raw data is visibly useful on
+    // its own, without re-running the scrape.
+    let unmappedFields: { key: string; label: string; sampleValue: unknown }[] = [];
+    try {
+      const mapRes = await pool.query(
+        `SELECT mappings, custom_definitions FROM source_field_mappings WHERE source_id = $1`,
+        [sourceId]
+      );
+      const mappings: Record<string, string> = mapRes.rows[0]?.mappings || {};
+      const customDefinitions: { key: string; label: string; sampleValue: unknown }[] =
+        mapRes.rows[0]?.custom_definitions || [];
+      unmappedFields = customDefinitions.filter((d) => !(d.key in mappings));
+    } catch {}
+
     return NextResponse.json({
       ok: true,
       message: `Successfully re-parsed ${items.length} raw records into ${dedupedCount} canonical leads with updated scores!`,
       recordsRaw: items.length,
       recordsDeduped: dedupedCount,
+      unmappedFieldsAvailable: unmappedFields.length,
+      unmappedFields,
     });
   } catch (err: any) {
     console.error("[REFRESH Error]:", err);

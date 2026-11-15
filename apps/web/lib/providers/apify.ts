@@ -318,6 +318,71 @@ export function mapGoogleSearchItems(items: any[], queries: string) {
   return { rawRecords, candidates };
 }
 
+/**
+ * Maps output from memo23/google-search-scraper (the cheap SERP + optional
+ * lead-enrichment actor). One input item per (query, page); each item's
+ * organicResults carry the SERP entry plus, when enrichEmails was on, a
+ * documented `contactEmail` field and an `emailEnrichment` object whose
+ * internal shape isn't published - rather than guess at its sub-fields, that
+ * whole object (and anything else the actor adds, e.g. from qualifyByPayment)
+ * is left for field-discovery's auto-capture to pick up into custom_fields.
+ */
+export function mapSerpLeadItems(items: any[], queries: string[]) {
+  const rawRecords: RawRecord[] = [];
+  const candidates: LeadCandidate[] = [];
+  const fallbackNiche = queries.join(", ");
+
+  for (const page of items) {
+    const organicResults: any[] = page?.organicResults || [];
+    const queryTerm = page?.query || fallbackNiche;
+
+    for (const res of organicResults) {
+      if (!res.url) continue;
+
+      let domain = "";
+      try {
+        domain = new URL(res.url).hostname.replace(/^www\./, "").toLowerCase();
+      } catch {
+        continue;
+      }
+      if (SEARCH_DIRECTORY_EXCLUSIONS.has(domain)) continue;
+
+      const raw: RawRecord = {
+        sourceId: "apify:serp-leads",
+        sourceRef: `serp_${Buffer.from(res.url).toString("base64").substring(0, 16)}`,
+        payload: { query: queryTerm, page: page?.page, ...res },
+      };
+
+      const cleanName = res.title?.split(/[|\-–]/)[0]?.trim() || domain;
+      // Only the explicitly documented enrichment field - no guessing at
+      // emailEnrichment's internal shape.
+      const enrichedEmail: string | undefined = res.contactEmail || undefined;
+
+      const candidate: LeadCandidate = {
+        name: cleanName,
+        niche: queryTerm,
+        website: res.url,
+        email: enrichedEmail,
+        signals: [
+          { type: "google_search_query", value: queryTerm },
+          { type: "google_search_rank", value: res.position },
+          ...(res.description ? [{ type: "meta_description", value: res.description }] : []),
+          ...(enrichedEmail ? [{ type: "serp_enriched_email", value: enrichedEmail }] : []),
+          // qualifyByPayment's documented top-level fields, when present
+          ...(res.takesPayments !== undefined ? [{ type: "takes_payments", value: res.takesPayments }] : []),
+          ...(res.paymentConfidence ? [{ type: "payment_confidence", value: res.paymentConfidence }] : []),
+          ...(res.paymentProcessors ? [{ type: "payment_processors", value: res.paymentProcessors }] : []),
+        ],
+      };
+
+      rawRecords.push(raw);
+      candidates.push(candidate);
+    }
+  }
+
+  return { rawRecords, candidates };
+}
+
 export function mapGooglePlacesItems(items: any[], keyword: string) {
   const rawRecords: RawRecord[] = [];
   const candidates: LeadCandidate[] = [];
@@ -499,6 +564,42 @@ export async function runApifyGoogleSearchScraper(input: {
     40
   );
   return mapGoogleSearchItems(outcome.items, input.queries);
+}
+
+export async function runApifySerpLeadScraper(input: {
+  queries: string; // one query per line
+  countryCode?: string;
+  maxPagesPerQuery?: number;
+  enrichEmails?: boolean;
+  qualifyByPayment?: boolean;
+}): Promise<{ rawRecords: RawRecord[]; candidates: LeadCandidate[] }> {
+  const queryList = input.queries
+    .split(/\r?\n/)
+    .map((q) => q.trim())
+    .filter(Boolean);
+
+  const actorInput = {
+    queries: queryList,
+    countryCode: input.countryCode || "US",
+    languageCode: "en",
+    maxPagesPerQuery: Math.max(Number(input.maxPagesPerQuery || 1), 1),
+    appendUdm14: true,
+    enrichEmails: Boolean(input.enrichEmails),
+    maxEnrichedDomainsPerPage: 3,
+    qualifyByPayment: Boolean(input.enrichEmails) && Boolean(input.qualifyByPayment),
+    proxy: { useApifyProxy: true, apifyProxyGroups: ["GOOGLE_SERP"] },
+  };
+
+  // Enrichment visits each result's own site, so give it more headroom than a
+  // SERP-only call before falling back to async polling via /sync.
+  const maxWaitSecs = actorInput.enrichEmails ? 55 : 40;
+
+  const outcome = await executeApifyActorWithWait(
+    "memo23/google-search-scraper",
+    actorInput,
+    maxWaitSecs
+  );
+  return mapSerpLeadItems(outcome.items, queryList);
 }
 
 export async function runApifyGmapsActor(input: {

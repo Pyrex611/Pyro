@@ -4,6 +4,7 @@ import {
   runApifyLinkedinJobsScraper,
   runApifyLeadsScraper,
   runApifyGoogleSearchScraper,
+  runApifySerpLeadScraper,
   runApifyGmapsActor,
 } from "@/lib/providers/apify";
 import {
@@ -54,9 +55,19 @@ export async function executeTool(
 
     if (toolId === "google-search") {
       return runApifyGoogleSearchScraper({
-        queries: String(input.queries || "Hotels in Seattle"),
+        queries: String(input.queries || "med spas in Columbus OH"),
         countryCode: input.countryCode ? String(input.countryCode) : "us",
         maxPagesPerQuery: Number(input.maxPagesPerQuery || 1),
+      });
+    }
+
+    if (toolId === "serp-leads") {
+      return runApifySerpLeadScraper({
+        queries: String(input.queries || "med spas near Columbus OH"),
+        countryCode: input.countryCode ? String(input.countryCode) : "US",
+        maxPagesPerQuery: Number(input.maxPagesPerQuery || 1),
+        enrichEmails: String(input.enrichEmails) === "true",
+        qualifyByPayment: String(input.qualifyByPayment) === "true",
       });
     }
 

@@ -128,10 +128,28 @@ export async function POST(req: NextRequest) {
       } else if (toolId === "google-search") {
         actorId = "apify/google-search-scraper";
         actorInput = {
-          queries: String(input.queries || "Hotels in Seattle"),
+          queries: String(input.queries || "med spas in Columbus OH"),
           countryCode: input.countryCode ? String(input.countryCode) : "us",
           languageCode: "en",
           maxPagesPerQuery: Number(input.maxPagesPerQuery || 1),
+        };
+      } else if (toolId === "serp-leads") {
+        actorId = "memo23/google-search-scraper";
+        const queryList = String(input.queries || "med spas near Columbus OH")
+          .split(/\r?\n/)
+          .map((q) => q.trim())
+          .filter(Boolean);
+        const enrichEmails = String(input.enrichEmails) === "true";
+        actorInput = {
+          queries: queryList,
+          countryCode: input.countryCode ? String(input.countryCode) : "US",
+          languageCode: "en",
+          maxPagesPerQuery: Math.max(Number(input.maxPagesPerQuery || 1), 1),
+          appendUdm14: true,
+          enrichEmails,
+          maxEnrichedDomainsPerPage: 3,
+          qualifyByPayment: enrichEmails && String(input.qualifyByPayment) === "true",
+          proxy: { useApifyProxy: true, apifyProxyGroups: ["GOOGLE_SERP"] },
         };
       }
 

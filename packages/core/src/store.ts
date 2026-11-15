@@ -3,6 +3,7 @@ const { Pool } = pg;
 import { generateDedupeKey } from "./dedupe";
 import { calculateLeadScore } from "./scoring";
 import { normalizeDomain, normalizePhone } from "./normalize";
+import { extractAutoCustomFields, mergeDiscoveredDefinitions, type CustomFieldDefinition } from "./field-discovery";
 import type { LeadCandidate, RawRecord } from "./types";
 
 export class NeonStore {
@@ -85,9 +86,21 @@ export class NeonStore {
       } catch {}
 
       // 2. Prepare structured JSON array with strict lexical type narrowing
+      const discoveredKeySamples = new Map<string, unknown>();
+
       const preparedBatch = candidates.map(({ raw, candidate }) => {
         const customFields: Record<string, any> = {};
         const payload = raw.payload as Record<string, any>;
+
+        // Auto-capture every raw field not already handled by an explicit mapping below,
+        // so nothing in the scraper's response is silently dropped. Explicit "custom:"
+        // mappings (applied next) take precedence over an auto-captured value for the
+        // same key.
+        const { autoFields, discoveredKeys } = extractAutoCustomFields(payload, savedMappings);
+        Object.assign(customFields, autoFields);
+        for (const key of discoveredKeys) {
+          if (!discoveredKeySamples.has(key)) discoveredKeySamples.set(key, autoFields[key]);
+        }
 
         for (const [rawKey, targetField] of Object.entries(savedMappings)) {
           if (payload[rawKey] !== undefined) {
@@ -262,6 +275,29 @@ export class NeonStore {
       `;
 
       await client.query(bulkSql, [JSON.stringify(preparedBatch), runId]);
+
+      // 4. Register any newly-seen raw fields so a user (or the refresh endpoint) can
+      // discover and promote them without re-running the scrape.
+      if (discoveredKeySamples.size > 0) {
+        const existingDefsRes = await client.query(
+          `SELECT custom_definitions FROM source_field_mappings WHERE source_id = $1`,
+          [sourceId]
+        );
+        const existingDefs: CustomFieldDefinition[] = existingDefsRes.rows[0]?.custom_definitions || [];
+        const merged = mergeDiscoveredDefinitions(existingDefs, discoveredKeySamples);
+
+        if (merged !== existingDefs) {
+          await client.query(
+            `INSERT INTO source_field_mappings (source_id, mappings, custom_definitions, updated_at)
+             VALUES ($1, '{}'::jsonb, $2::jsonb, NOW())
+             ON CONFLICT (source_id) DO UPDATE SET
+               custom_definitions = $2::jsonb,
+               updated_at = NOW()`,
+            [sourceId, JSON.stringify(merged)]
+          );
+        }
+      }
+
       await client.query("COMMIT");
 
       return candidates.length;

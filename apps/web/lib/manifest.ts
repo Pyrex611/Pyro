@@ -1,5 +1,5 @@
 import { VALID_EMPLOYEE_RANGES } from "@/lib/providers/moltsets";
-import { AESTHETICS_TAXONOMY_PRESETS } from "@/lib/providers/nppes";
+import { NPPES_NICHE_PRESETS } from "@/lib/providers/nppes";
 
 export type FieldType = "text" | "number" | "select";
 
@@ -45,21 +45,22 @@ export const nppesManifest: ProviderManifest = {
         { name: "state", label: "State (2-Letter Code)", type: "text", placeholder: "OH", default: "OH" },
         {
           name: "taxonomy_description",
-          label: "Medical Specialty Taxonomy",
+          label: "Niche",
           type: "select",
-          default: "Dermatology",
-          options: AESTHETICS_TAXONOMY_PRESETS,
-          helperText: "Pre-filtered by CMS medical taxonomy to eliminate hospitals and non-aesthetic clinics.",
+          default: "Dental Clinic/Center",
+          options: NPPES_NICHE_PRESETS.map((p) => ({ label: p.label, value: p.value })),
+          helperText:
+            "\"Practice/Clinic\" options return the clinic's real name + its registered decision-maker in one record (Dental & Therapeutic only - NPPES has no clinic-level record type for MedSpas, so those options search the individual clinician instead and won't show a clinic name attached; that's a gap in what NPPES tracks, not a bug here). Selecting a niche also sets Entity Type below for you - you can still override it.",
         },
         {
           name: "enumeration_type",
           label: "Entity Type",
           type: "select",
-          default: "",
+          default: "NPI-2",
           options: [
-            { label: "All Entities (Clinics & Physicians)", value: "" },
-            { label: "Organizations & Clinics Only (NPI-2)", value: "NPI-2" },
-            { label: "Individual Doctors Only (NPI-1)", value: "NPI-1" },
+            { label: "Organizations & Clinics Only (NPI-2) - recommended for Dental/Therapeutic", value: "NPI-2" },
+            { label: "Individual Doctors Only (NPI-1) - required for MedSpa niches", value: "NPI-1" },
+            { label: "All Entities (mixes clinics and individuals)", value: "" },
           ],
         },
         { name: "postal_code", label: "ZIP Code (Optional)", type: "text", placeholder: "43215", default: "" },
@@ -102,9 +103,57 @@ export const apifyManifest: ProviderManifest = {
       name: "Google Search Results Scraper",
       description: "Extracts organic search results and filters out national directories (Expedia, TripAdvisor).",
       fields: [
-        { name: "queries", label: "Google Search Queries", type: "text", placeholder: "Hotels in Seattle", default: "Hotels in Seattle" },
+        { name: "queries", label: "Google Search Queries", type: "text", placeholder: "med spas in Columbus OH", default: "med spas in Columbus OH" },
         { name: "countryCode", label: "Country Code", type: "select", default: "us", options: [{ label: "United States (us)", value: "us" }] },
         { name: "maxPagesPerQuery", label: "Max Pages per Query", type: "number", default: 1 },
+      ],
+    },
+    {
+      id: "serp-leads",
+      name: "Google SERP + Lead Enrichment (Cheap)",
+      description: "Scrapes Google search results for your niche + area ($1.20/1,000 pages). Optionally visits each business's own site (free, best-effort) to pull a contact email and flag whether they already take online payments - a strong buying-signal filter for prioritizing outreach.",
+      fields: [
+        {
+          name: "queries",
+          label: "Search Queries (one per line)",
+          type: "text",
+          placeholder: "med spas near Columbus OH\ndental clinics Columbus OH\ntherapists Columbus OH",
+          default: "med spas near Columbus OH",
+          helperText: "One query per line. Google operators work directly in a line (site:, intitle:, \"exact phrase\").",
+        },
+        {
+          name: "countryCode",
+          label: "Country Code",
+          type: "select",
+          default: "US",
+          options: [
+            { label: "United States (US)", value: "US" },
+            { label: "Canada (CA)", value: "CA" },
+            { label: "United Kingdom (GB)", value: "GB" },
+          ],
+        },
+        { name: "maxPagesPerQuery", label: "Pages per Query", type: "number", default: 1 },
+        {
+          name: "enrichEmails",
+          label: "Enrich Each Result with a Contact Email?",
+          type: "select",
+          default: "false",
+          options: [
+            { label: "No - SERP only (fastest, cheapest)", value: "false" },
+            { label: "Yes - free, best-effort site scrape for a contact email", value: "true" },
+          ],
+        },
+        {
+          name: "qualifyByPayment",
+          label: "Flag Businesses Already Taking Online Payments?",
+          type: "select",
+          default: "false",
+          options: [
+            { label: "No", value: "false" },
+            { label: "Yes - detects Stripe/Shopify/PayPal etc. (free, requires enrichment above)", value: "true" },
+          ],
+          helperText: "Only runs when email enrichment is set to Yes - no extra cost or time when it does.",
+        },
       ],
     },
   ],
@@ -148,6 +197,15 @@ export const moltsetsManifest: ProviderManifest = {
             { label: "Unlimited", value: "99" },
           ],
         },
+        { name: "limit", label: "Result Count (Max 100)", type: "number", default: 20 },
+      ],
+    },
+    {
+      id: "search_companies",
+      name: "Company Search (search_companies)",
+      description: "Search for clinics/practices directly by name or keyword, independent of a known decision-maker.",
+      fields: [
+        { name: "query", label: "Company Name or Keyword", type: "text", placeholder: "med spa, dental clinic, therapy practice", default: "med spa" },
         { name: "limit", label: "Result Count (Max 25)", type: "number", default: 10 },
       ],
     },

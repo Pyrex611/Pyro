@@ -3,317 +3,9 @@
 import { useState, useEffect, useMemo } from "react";
 import { useParams, useSearchParams, useRouter } from "next/navigation";
 import Link from "next/link";
+import { getProviderManifest, type FieldDefinition } from "@/lib/manifest";
+import { NPPES_NICHE_PRESETS } from "@/lib/providers/nppes";
 
-export type FieldType = "text" | "number" | "select";
-
-export interface FieldDefinition {
-  name: string;
-  label: string;
-  type: FieldType;
-  placeholder?: string;
-  default: unknown;
-  options?: { label: string; value: string }[];
-  helperText?: string;
-}
-
-export interface ToolDefinition {
-  id: string;
-  name: string;
-  description: string;
-  fields: FieldDefinition[];
-}
-
-export interface ProviderDefinition {
-  id: string;
-  name: string;
-  badge: string;
-  description: string;
-  missingConfigNotice?: string;
-  tools: ToolDefinition[];
-}
-
-// Aesthetics and Medical Specialties for NPPES CMS Registry
-const AESTHETICS_TAXONOMY_PRESETS = [
-  { label: "Dermatology (Medical Directors)", value: "Dermatology" },
-  { label: "Plastic Surgery (Cosmetic & Reconstructive)", value: "Plastic Surgery" },
-  { label: "Facial Plastic Surgery", value: "Facial Plastic Surgery" },
-  { label: "Nurse Practitioner (Adult Health / Injectors)", value: "Nurse Practitioner" },
-  { label: "Ambulatory Health Care Facilities (Clinics)", value: "Ambulatory Health Care Facilities" },
-  { label: "Family Medicine (MedSpa Directors)", value: "Family Medicine" },
-];
-
-// Master Schema Registry embedded directly in the route component
-const REGISTRY: Record<string, ProviderDefinition> = {
-  nppes: {
-    id: "nppes",
-    name: "NPPES Medical Registry (CMS NPI)",
-    badge: "Federal Gold Standard ($0.00)",
-    description: "Official CMS National Provider Identifier database: 100% verified legal clinic names, official direct phones, physical addresses, and licensed Medical Directors.",
-    tools: [
-      {
-        id: "search_npi",
-        name: "Physician & Clinic Taxonomy Search",
-        description: "Discover verified medical practices and directors across US cities and states with official CMS taxonomy codes.",
-        fields: [
-          { name: "city", label: "City", type: "text", placeholder: "Columbus", default: "Columbus" },
-          { name: "state", label: "State (2-Letter Code)", type: "text", placeholder: "OH", default: "OH" },
-          {
-            name: "taxonomy_description",
-            label: "Medical Specialty Taxonomy",
-            type: "select",
-            default: "Dermatology",
-            options: AESTHETICS_TAXONOMY_PRESETS,
-            helperText: "Pre-filtered by CMS medical taxonomy to eliminate hospitals and non-aesthetic clinics.",
-          },
-          {
-            name: "enumeration_type",
-            label: "Entity Type",
-            type: "select",
-            default: "",
-            options: [
-              { label: "All Entities (Clinics & Physicians)", value: "" },
-              { label: "Organizations & Clinics Only (NPI-2)", value: "NPI-2" },
-              { label: "Individual Doctors Only (NPI-1)", value: "NPI-1" },
-            ],
-          },
-          { name: "postal_code", label: "ZIP Code (Optional)", type: "text", placeholder: "43215", default: "" },
-          { name: "limit", label: "Max Records (Up to 200)", type: "number", default: 20 },
-        ],
-      },
-    ],
-  },
-  apify: {
-    id: "apify",
-    name: "Apify Scraping Hub",
-    badge: "Cloud Actor Container",
-    description: "Managed serverless actors: Facebook Ad Library, LinkedIn Jobs, B2B Lead Enricher, and Google Search.",
-    missingConfigNotice: "APIFY_TOKEN is missing. Please add it to your environment variables.",
-    tools: [
-      {
-        id: "facebook-ads",
-        name: "Facebook Ads Library Scraper",
-        description: "Scrapes active commercial ad campaigns, creatives, impressions, and advertiser links by keyword or page URL.",
-        fields: [
-          {
-            name: "query",
-            label: "Search Phrase or Facebook Page URL",
-            type: "text",
-            placeholder: "MedSpa in Ohio OR https://www.facebook.com/ZapierApp",
-            default: "MedSpa in Ohio",
-            helperText: "Keywords automatically build the official Ad Library URL; direct page URLs scrape all page ads.",
-          },
-          {
-            name: "country",
-            label: "Target Country Code",
-            type: "select",
-            default: "ALL",
-            options: [
-              { label: "All Countries (Global)", value: "ALL" },
-              { label: "United States (US)", value: "US" },
-              { label: "Canada (CA)", value: "CA" },
-              { label: "United Kingdom (GB)", value: "GB" },
-              { label: "India (IN)", value: "IN" },
-            ],
-          },
-          { name: "count", label: "Max Ads to Scrape", type: "number", default: 20 },
-        ],
-      },
-      {
-        id: "linkedin-jobs",
-        name: "LinkedIn Jobs Hiring Scraper",
-        description: "Extracts practices hiring for key roles (Medical Director, Nurse Practitioner) with recruiter contacts and salaries.",
-        fields: [
-          { name: "keywords", label: "Job Title or Role", type: "text", placeholder: "Medical Director, Esthetician", default: "Medical Director" },
-          { name: "location", label: "Target Location", type: "text", placeholder: "Columbus, OH or New York, NY", default: "Columbus, OH" },
-          {
-            name: "datePosted",
-            label: "Posting Age",
-            type: "select",
-            default: "r604800",
-            options: [
-              { label: "Past 24 Hours", value: "r86400" },
-              { label: "Past Week", value: "r604800" },
-              { label: "Past Month", value: "r2592000" },
-            ],
-          },
-          { name: "limit", label: "Max Jobs to Scrape", type: "number", default: 20 },
-        ],
-      },
-      {
-        id: "google-search",
-        name: "Google Search Results Scraper",
-        description: "Extracts organic search results and filters out national directories (Expedia, TripAdvisor) to capture independent practices.",
-        fields: [
-          {
-            name: "queries",
-            label: "Google Search Queries",
-            type: "text",
-            placeholder: "Hotels in Seattle OR MedSpas in Columbus OH",
-            default: "Hotels in Seattle",
-            helperText: "Accepts multiple search queries. Automatically filters aggregator sites like Expedia and Kayak.",
-          },
-          {
-            name: "countryCode",
-            label: "Country Code",
-            type: "select",
-            default: "us",
-            options: [
-              { label: "United States (us)", value: "us" },
-              { label: "Canada (ca)", value: "ca" },
-              { label: "United Kingdom (uk)", value: "uk" },
-            ],
-          },
-          { name: "maxPagesPerQuery", label: "Max Pages per Query", type: "number", default: 1 },
-        ],
-      },
-      {
-        id: "gmaps",
-        name: "Google Maps Scraper (Places)",
-        description: "Extracts local businesses, addresses, ratings, review counts, coordinates, and phone numbers from Google Maps.",
-        fields: [
-          { name: "city", label: "Target City & State", type: "text", placeholder: "Columbus, OH", default: "Columbus, OH" },
-          { name: "keyword", label: "Healthcare Niche / Keyword", type: "text", placeholder: "med spa", default: "med spa" },
-          { name: "maxResults", label: "Max Places to Crawl", type: "number", default: 20 },
-        ],
-      },
-    ],
-  },
-  moltsets: {
-    id: "moltsets",
-    name: "MoltSets Contact API",
-    badge: "B2B Identity Container",
-    description: "B2B search & identity resolution: Decision-maker discovery, batch domain lookup, and deliverability-graded emails.",
-    missingConfigNotice: "MOLTSETS_API_KEY is missing. Please add it to your environment variables.",
-    tools: [
-      {
-        id: "search_people",
-        name: "Decision-Maker & Doctor Search (search_people)",
-        description: "Search clinic owners and directors across job titles and states with deliverability-graded emails.",
-        fields: [
-          { name: "title", label: "Job Title", type: "text", placeholder: "Medical Director, Owner, Physician", default: "Medical Director" },
-          {
-            name: "seniority_preset",
-            label: "Seniority Filter",
-            type: "select",
-            default: "all_executives",
-            options: [
-              { label: "All Executives (Owner, C-Suite, VP, Partner, Director)", value: "all_executives" },
-              { label: "Owners & Partners Only", value: "owners_only" },
-              { label: "Any Seniority", value: "any" },
-            ],
-          },
-          { name: "country", label: "Country", type: "text", placeholder: "United States", default: "United States" },
-          { name: "state", label: "State (Optional)", type: "text", placeholder: "Ohio, Texas, California", default: "" },
-          {
-            name: "maxPerCompany",
-            label: "Max Contacts Per Practice / Company",
-            type: "select",
-            default: "2",
-            options: [
-              { label: "Max 1 per company (Maximum diversity)", value: "1" },
-              { label: "Max 2 per company (Recommended)", value: "2" },
-              { label: "Max 3 per company", value: "3" },
-              { label: "Unlimited per company", value: "99" },
-            ],
-            helperText: "Stops a single large practice from dominating your search results.",
-          },
-          {
-            name: "limit",
-            label: "Total Leads to Acquire (10 - 100)",
-            type: "select",
-            default: "20",
-            options: [
-              { label: "10 Leads", value: "10" },
-              { label: "20 Leads", value: "20" },
-              { label: "50 Leads (Multi-page crawl)", value: "50" },
-              { label: "100 Leads (Deep crawl)", value: "100" },
-            ],
-            helperText: "Automatically pages through MoltSets offset index to retrieve your full target volume.",
-          },
-        ],
-      },
-      {
-        id: "batch_domains",
-        name: "Batch Decision-Makers Across Companies",
-        description: "Paste up to 100 clinic domains. Fetches senior executives across all companies in a single request.",
-        fields: [
-          {
-            name: "domains",
-            label: "Company Domains (Comma or Line-Separated)",
-            type: "text",
-            placeholder: "glowaesthetics.com, buckeyeskin.com",
-            default: "",
-            helperText: "Paste up to 100 domains. Automatically excludes any domain in your suppression list.",
-          },
-          { name: "title", label: "Job Title Filter (Optional)", type: "text", placeholder: "Medical Director, Owner", default: "" },
-          {
-            name: "maxPerCompany",
-            label: "Max Contacts Per Company",
-            type: "select",
-            default: "2",
-            options: [
-              { label: "Max 1 per company", value: "1" },
-              { label: "Max 2 per company (Recommended)", value: "2" },
-              { label: "Unlimited", value: "99" },
-            ],
-          },
-          {
-            name: "limit",
-            label: "Total Target Leads",
-            type: "select",
-            default: "25",
-            options: [
-              { label: "25 Leads", value: "25" },
-              { label: "50 Leads", value: "50" },
-              { label: "100 Leads", value: "100" },
-            ],
-          },
-        ],
-      },
-      {
-        id: "linkedin_to_best_email",
-        name: "LinkedIn to Best Business Email",
-        description: "Resolves deliverability-graded business email (Grade A-D) from a direct LinkedIn profile URL.",
-        fields: [
-          { name: "linkedin_url", label: "LinkedIn Profile URL", type: "text", placeholder: "https://linkedin.com/in/username", default: "" },
-        ],
-      },
-    ],
-  },
-  gmaps: {
-    id: "gmaps",
-    name: "Google Maps Scraper (Self-Hosted)",
-    badge: "Base Shell Integration",
-    description: "Self-hosted Puppeteer scraping service. Connects automatically when your custom Cloud Run or VPS service is online.",
-    missingConfigNotice: "GMAPS_SERVICE_URL is offline. Bring up the scraper container to enable.",
-    tools: [
-      {
-        id: "legacy-scrape",
-        name: "Geographic Discovery & Website Enrichment",
-        description: "Discovers local clinic practices and crawls websites for emails and socials.",
-        fields: [
-          { name: "city", label: "City & State", type: "text", placeholder: "Columbus, OH", default: "Columbus, OH" },
-          { name: "keyword", label: "Keyword", type: "text", placeholder: "med spa", default: "med spa" },
-          { name: "radius", label: "Radius (Meters)", type: "number", default: 3000 },
-        ],
-      },
-    ],
-  },
-  mock: {
-    id: "mock",
-    name: "Synthetic Test Generator",
-    badge: "Local Testing Tool",
-    description: "Generates realistic, pre-scored healthcare leads for pipeline validation without using API credits.",
-    tools: [
-      {
-        id: "synthetic-medspa",
-        name: "Synthetic MedSpa Discovery",
-        description: "Creates verified Columbus MedSpa leads with ratings, ad signals, and owner details.",
-        fields: [{ name: "count", label: "Number of Leads", type: "number", default: 3 }],
-      },
-    ],
-  },
-};
 
 export default function DynamicSourcePage() {
   const params = useParams();
@@ -323,7 +15,7 @@ export default function DynamicSourcePage() {
   const sourceId = Array.isArray(params?.sourceId) ? params.sourceId[0] : (params?.sourceId as string);
 
   const manifest = useMemo(() => {
-    return sourceId ? REGISTRY[sourceId] : undefined;
+    return sourceId ? getProviderManifest(sourceId) : undefined;
   }, [sourceId]);
 
   const [serverConfigured, setServerConfigured] = useState<boolean | null>(null);
@@ -393,10 +85,19 @@ export default function DynamicSourcePage() {
   }
 
   function handleInputChange(field: FieldDefinition, value: any) {
-    setFormData((prev) => ({
-      ...prev,
-      [field.name]: field.type === "number" ? Number(value) : value,
-    }));
+    setFormData((prev) => {
+      const next = { ...prev, [field.name]: field.type === "number" ? Number(value) : value };
+
+      // NPPES-specific: picking a niche also sets the Entity Type NPPES actually
+      // needs for it (NPI-2 for Dental/Therapeutic clinics, NPI-1 for MedSpas -
+      // see NPPES_NICHE_PRESETS). The field stays visible and editable afterward.
+      if (sourceId === "nppes" && field.name === "taxonomy_description") {
+        const preset = NPPES_NICHE_PRESETS.find((p) => p.value === value);
+        if (preset) next.enumeration_type = preset.recommendedEnumerationType;
+      }
+
+      return next;
+    });
   }
 
   // Polling hook for background runs

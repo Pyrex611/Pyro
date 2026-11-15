@@ -429,7 +429,10 @@ export async function moltsetsLinkedinToMobilePhone(linkedinUrl: string) {
   const normalizedUrl = linkedinUrl.startsWith("http") ? linkedinUrl : `https://${linkedinUrl}`;
   const response = await callMoltsetsTool<any>("linkedin_to_mobile_phone", { linkedin_url: normalizedUrl });
 
-  if (response.status === "not_found" || !response.results?.phone) {
+  // Real response field is `mobile_phone` (confirmed against developer.moltsets.com docs) -
+  // this previously checked `r.phone`, which never exists, so every actual hit was silently
+  // reported as not_found.
+  if (response.status === "not_found" || !response.results?.mobile_phone) {
     return { rawRecords: [], candidates: [], metadata: response.metadata };
   }
 
@@ -443,16 +446,15 @@ export async function moltsetsLinkedinToMobilePhone(linkedinUrl: string) {
   const candidate: LeadCandidate = {
     name: "Enriched Mobile Contact",
     niche: "Enrichment",
-    phone: r.phone,
+    phone: r.mobile_phone,
     decisionMaker: {
-      phone: r.phone,
+      phone: r.mobile_phone,
       confidence: "HIGH",
     },
     signals: [
       { type: "linkedin_url", value: normalizedUrl },
-      { type: "carrier_verified_mobile", value: r.phone },
-      ...(r.carrier ? [{ type: "phone_carrier", value: r.carrier }] : []),
-      ...(r.phone_type ? [{ type: "phone_type", value: r.phone_type }] : []),
+      { type: "carrier_verified_mobile", value: r.mobile_phone },
+      ...(r.last_validated_at ? [{ type: "phone_last_validated_at", value: r.last_validated_at }] : []),
     ],
   };
 

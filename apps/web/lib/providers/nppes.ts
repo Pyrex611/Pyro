@@ -12,14 +12,56 @@ export interface NppesSearchInput {
   limit?: number;
 }
 
-// Common MedSpa & Aesthetics CMS Taxonomies
-export const AESTHETICS_TAXONOMY_PRESETS = [
-  { label: "Dermatology (Medical Directors)", value: "Dermatology" },
-  { label: "Plastic Surgery (Cosmetic & Reconstructive)", value: "Plastic Surgery" },
-  { label: "Facial Plastic Surgery", value: "Facial Plastic Surgery" },
-  { label: "Nurse Practitioner (Adult Health / Injectors)", value: "Nurse Practitioner" },
-  { label: "Ambulatory Health Care Facilities (Clinics)", value: "Ambulatory Health Care Facilities" },
-  { label: "Family Medicine (MedSpa Directors)", value: "Family Medicine" },
+/**
+ * Niche-driven NPPES taxonomy presets for PyrexxAI's 3 target niches: MedSpas,
+ * Dental Clinics, Therapeutic Clinics. Values are real NUCC Health Care Provider
+ * Taxonomy descriptions (nucc.org), verified against the live taxonomy code set
+ * rather than guessed, since NPPES does a text match against this exact field.
+ *
+ * Why `recommendedEnumerationType` differs by niche:
+ * - Dental Clinics and Therapeutic Clinics each have a real NUCC ORGANIZATIONAL
+ *   taxonomy (NPI-2) - "Dental Clinic/Center" (261QD0000X) and "Mental Health
+ *   Clinic/Center" (261QM0801X). Searching NPI-2 for these returns the clinic's
+ *   own name AND its authorized official (the decision-maker) in a single record.
+ * - MedSpas have NO equivalent NUCC organizational code - "med spa" isn't a
+ *   licensed facility type NUCC recognizes. The only way to find med-spa-adjacent
+ *   providers in NPPES is via the INDIVIDUAL (NPI-1) clinician taxonomies that
+ *   commonly medically-direct them (Dermatology, Plastic Surgery, Nurse
+ *   Practitioner, Family Medicine). Those NPI-1 records are a named person with
+ *   no employer/clinic field in this API - not a missing feature, a gap in what
+ *   NPPES tracks for individuals. Forcing NPI-2 here would just return unrelated
+ *   hospitals/clinics that happen to employ a dermatologist, not medspas.
+ */
+export interface NppesNichePreset {
+  group: "MedSpas" | "Dental Clinics" | "Therapeutic Clinics";
+  label: string;
+  value: string; // taxonomy_description sent to NPPES
+  recommendedEnumerationType: "" | "NPI-1" | "NPI-2";
+}
+
+export const NPPES_NICHE_PRESETS: NppesNichePreset[] = [
+  // --- MedSpas: no NUCC org code exists, so this searches the clinicians who
+  // medically direct them (NPI-1). Clinic name will usually be blank - that's
+  // structural, not a bug. See note above.
+  { group: "MedSpas", label: "MedSpas — Dermatology (Medical Director, individual)", value: "Dermatology", recommendedEnumerationType: "NPI-1" },
+  { group: "MedSpas", label: "MedSpas — Plastic Surgery (individual)", value: "Plastic Surgery", recommendedEnumerationType: "NPI-1" },
+  { group: "MedSpas", label: "MedSpas — Facial Plastic Surgery (individual)", value: "Facial Plastic Surgery", recommendedEnumerationType: "NPI-1" },
+  { group: "MedSpas", label: "MedSpas — Nurse Practitioner / Injector (individual)", value: "Nurse Practitioner", recommendedEnumerationType: "NPI-1" },
+  { group: "MedSpas", label: "MedSpas — Family Medicine Director (individual)", value: "Family Medicine", recommendedEnumerationType: "NPI-1" },
+
+  // --- Dental Clinics: real NUCC org taxonomy exists (261QD0000X). This is the
+  // one-shot option - clinic name + authorized official in a single record.
+  { group: "Dental Clinics", label: "Dental Clinics — Practice/Clinic (recommended)", value: "Dental Clinic/Center", recommendedEnumerationType: "NPI-2" },
+  { group: "Dental Clinics", label: "Dental Clinics — General Dentist (individual)", value: "Dentist", recommendedEnumerationType: "NPI-1" },
+  { group: "Dental Clinics", label: "Dental Clinics — Pediatric Dentistry (individual)", value: "Pediatric Dentistry", recommendedEnumerationType: "NPI-1" },
+  { group: "Dental Clinics", label: "Dental Clinics — Orthodontics (individual)", value: "Orthodontics and Dentofacial Orthopedics", recommendedEnumerationType: "NPI-1" },
+
+  // --- Therapeutic Clinics: real NUCC org taxonomy exists (261QM0801X). This is
+  // the one-shot option - clinic name + authorized official in a single record.
+  { group: "Therapeutic Clinics", label: "Therapeutic Clinics — Practice/Clinic (recommended)", value: "Mental Health Clinic/Center", recommendedEnumerationType: "NPI-2" },
+  { group: "Therapeutic Clinics", label: "Therapeutic Clinics — Professional Counselor (individual)", value: "Professional Counselor", recommendedEnumerationType: "NPI-1" },
+  { group: "Therapeutic Clinics", label: "Therapeutic Clinics — Marriage & Family Therapist (individual)", value: "Marriage & Family Therapist", recommendedEnumerationType: "NPI-1" },
+  { group: "Therapeutic Clinics", label: "Therapeutic Clinics — Clinical Psychologist (individual)", value: "Clinical Psychologist", recommendedEnumerationType: "NPI-1" },
 ];
 
 function toTitleCase(str?: string): string {

@@ -2,7 +2,7 @@ export const dynamic = "force-dynamic";
 
 import { isNeonConfigured, isApifyConfigured, isMoltsetsConfigured } from "@/lib/config";
 import { getDbPool } from "@/lib/db";
-import { getMoltsetsAccountUsage } from "@/lib/providers/moltsets";
+import { getMoltsetsAccountUsage, getMoltsetsBilling } from "@/lib/providers/moltsets";
 
 export default async function SettingsPage() {
   let dbStatus = "Disconnected";
@@ -21,8 +21,10 @@ export default async function SettingsPage() {
 
   // Fetch real-time MoltSets telemetry if key is present
   let moltsetsTelemetry: any = null;
+  let moltsetsBilling: any = null;
   if (moltsetsOk) {
     moltsetsTelemetry = await getMoltsetsAccountUsage();
+    moltsetsBilling = await getMoltsetsBilling();
   }
 
   return (
@@ -72,7 +74,7 @@ export default async function SettingsPage() {
             <div className="flex items-center justify-between">
               <div>
                 <div className="font-medium">MoltSets Contact API</div>
-                <div className="text-xs text-gray-400">Official tools: search_people, search_companies, linkedin_to_best_email</div>
+                <div className="text-xs text-gray-400">12 tools wired: search, reverse lookups, LinkedIn/email resolution, name+domain finders</div>
               </div>
               <span className={`text-xs px-2.5 py-1 rounded-full font-medium ${moltsetsOk ? "bg-[#e6f2ee] text-[#0f6e56]" : "bg-gray-100 text-gray-500"}`}>
                 {moltsetsOk ? "✓ MOLTSETS_API_KEY Active" : "Missing MOLTSETS_API_KEY"}
@@ -88,6 +90,25 @@ export default async function SettingsPage() {
                 {moltsetsTelemetry.fairUse && (
                   <div className="text-[11px] text-gray-500">
                     Fair-Use 5h Records Remaining: <b>{moltsetsTelemetry.fairUse.records_remaining_5h ?? "Unlimited"}</b>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {moltsetsBilling?.active && moltsetsBilling.billing && (
+              <div className="p-3 rounded bg-gray-50 border text-xs text-gray-600 space-y-1">
+                <div className="font-medium text-gray-800">MoltSets Billing:</div>
+                <div>
+                  Plan: <b>{moltsetsBilling.billing.plan ?? moltsetsBilling.billing.plan_name ?? "—"}</b>
+                  {" · "}
+                  Status: <b>{moltsetsBilling.billing.subscription_status ?? moltsetsBilling.billing.status ?? "—"}</b>
+                </div>
+                {(moltsetsBilling.billing.credits_remaining ?? moltsetsBilling.billing.credit_balance) != null && (
+                  <div>Credit Balance: <b>{moltsetsBilling.billing.credits_remaining ?? moltsetsBilling.billing.credit_balance}</b></div>
+                )}
+                {(moltsetsBilling.billing.current_period_end ?? moltsetsBilling.billing.renews_at) && (
+                  <div className="text-[11px] text-gray-500">
+                    Renews: <b>{moltsetsBilling.billing.current_period_end ?? moltsetsBilling.billing.renews_at}</b>
                   </div>
                 )}
               </div>

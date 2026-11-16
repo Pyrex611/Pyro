@@ -14,6 +14,14 @@ import {
   moltsetsLinkedinToBestEmail,
   moltsetsLinkedinToPersonalEmail,
   moltsetsLinkedinToMobilePhone,
+  moltsetsLinkedinToBusinessEmail,
+  moltsetsLinkedinToBestPersonalEmail,
+  moltsetsReverseEmailLookup,
+  moltsetsReverseLinkedinLookup,
+  moltsetsSearchLinkedinProfile,
+  moltsetsSearchBusinessEmailByName,
+  moltsetsSearchBusinessProfileByName,
+  moltsetsEmailToLinkedin,
 } from "@/lib/providers/moltsets";
 import type { LeadCandidate, RawRecord } from "@pyro/core";
 
@@ -146,6 +154,36 @@ export async function executeTool(
 
     if (toolId === "linkedin_to_mobile_phone") {
       return moltsetsLinkedinToMobilePhone(String(input.linkedin_url));
+    }
+
+    if (toolId === "linkedin_to_business_email") {
+      return moltsetsLinkedinToBusinessEmail(String(input.linkedin_url));
+    }
+
+    if (toolId === "linkedin_to_best_personal_email_usa") {
+      return moltsetsLinkedinToBestPersonalEmail(String(input.linkedin_url));
+    }
+
+    if (toolId === "reverse_email_lookup") {
+      return moltsetsReverseEmailLookup(String(input.email));
+    }
+
+    if (toolId === "reverse_linkedin_lookup") {
+      return moltsetsReverseLinkedinLookup(String(input.linkedin_url), String(input.includeExperience) === "true");
+    }
+
+    if (toolId === "email_to_linkedin") {
+      return moltsetsEmailToLinkedin(String(input.email));
+    }
+
+    if (toolId === "search_linkedin_profile" || toolId === "search_business_email_by_name" || toolId === "search_business_profile_by_name") {
+      const nameAndCompany = {
+        fullName: input.fullName ? String(input.fullName) : undefined,
+        companyDomain: String(input.companyDomain || "").replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/\/.*$/, ""),
+      };
+      if (toolId === "search_linkedin_profile") return moltsetsSearchLinkedinProfile(nameAndCompany);
+      if (toolId === "search_business_email_by_name") return moltsetsSearchBusinessEmailByName(nameAndCompany);
+      return moltsetsSearchBusinessProfileByName(nameAndCompany, String(input.includeExperience) === "true");
     }
   }
 

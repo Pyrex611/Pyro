@@ -227,6 +227,87 @@ export const moltsetsManifest: ProviderManifest = {
         { name: "linkedin_url", label: "LinkedIn Profile URL", type: "text", placeholder: "https://linkedin.com/in/username", default: "" },
       ],
     },
+    {
+      id: "linkedin_to_business_email",
+      name: "LinkedIn to Business Email (Work Only)",
+      description: "Same as 'LinkedIn to Best Email' but never falls back to a personal inbox - only returns a corporate work address.",
+      fields: [
+        { name: "linkedin_url", label: "LinkedIn Profile URL", type: "text", placeholder: "https://linkedin.com/in/username", default: "" },
+      ],
+    },
+    {
+      id: "linkedin_to_best_personal_email_usa",
+      name: "LinkedIn to Best Personal Email (US-only)",
+      description: "Highest-confidence personal email (Gmail/iCloud etc.) for a LinkedIn profile - the best choice for a contact who may have left their employer.",
+      fields: [
+        { name: "linkedin_url", label: "LinkedIn Profile URL", type: "text", placeholder: "https://linkedin.com/in/username", default: "" },
+      ],
+    },
+    {
+      id: "reverse_email_lookup",
+      name: "Reverse Email Lookup",
+      description: "Turns a bare email (e.g. one your SERP or website scraper found) into a full profile: name, title, seniority, company, and LinkedIn URL.",
+      fields: [
+        { name: "email", label: "Email Address", type: "text", placeholder: "contact@clinic.com", default: "" },
+      ],
+    },
+    {
+      id: "reverse_linkedin_lookup",
+      name: "Reverse LinkedIn Lookup (Most Complete)",
+      description: "MoltSets' richest single-call enrichment: name, title, seniority, business + personal email, and full company firmographics (industry, headcount, revenue) from one LinkedIn URL.",
+      fields: [
+        { name: "linkedin_url", label: "LinkedIn Profile URL", type: "text", placeholder: "https://linkedin.com/in/username", default: "" },
+        {
+          name: "includeExperience",
+          label: "Include Full Job History?",
+          type: "select",
+          default: "false",
+          options: [{ label: "No", value: "false" }, { label: "Yes", value: "true" }],
+        },
+      ],
+    },
+    {
+      id: "email_to_linkedin",
+      name: "Email to LinkedIn",
+      description: "Resolves a bare email to its highest-confidence LinkedIn profile URL.",
+      fields: [
+        { name: "email", label: "Email Address", type: "text", placeholder: "contact@clinic.com", default: "" },
+      ],
+    },
+    {
+      id: "search_linkedin_profile",
+      name: "Find LinkedIn Profile by Name + Domain",
+      description: "The NPPES chain: have a decision-maker's name from NPPES and the clinic's website domain? Find their LinkedIn URL directly.",
+      fields: [
+        { name: "fullName", label: "Full Name", type: "text", placeholder: "Dr. Sarah Vance", default: "" },
+        { name: "companyDomain", label: "Company Domain", type: "text", placeholder: "glowaesthetics.com", default: "" },
+      ],
+    },
+    {
+      id: "search_business_email_by_name",
+      name: "Find Business Email by Name + Domain",
+      description: "Same chain as above, but goes straight to a work email - no LinkedIn URL needed first.",
+      fields: [
+        { name: "fullName", label: "Full Name", type: "text", placeholder: "Dr. Sarah Vance", default: "" },
+        { name: "companyDomain", label: "Company Domain", type: "text", placeholder: "glowaesthetics.com", default: "" },
+      ],
+    },
+    {
+      id: "search_business_profile_by_name",
+      name: "Find Full Business Profile by Name + Domain",
+      description: "Same chain, returning the full enriched profile (title, firmographics, emails) rather than just an email.",
+      fields: [
+        { name: "fullName", label: "Full Name", type: "text", placeholder: "Dr. Sarah Vance", default: "" },
+        { name: "companyDomain", label: "Company Domain", type: "text", placeholder: "glowaesthetics.com", default: "" },
+        {
+          name: "includeExperience",
+          label: "Include Full Job History?",
+          type: "select",
+          default: "false",
+          options: [{ label: "No", value: "false" }, { label: "Yes", value: "true" }],
+        },
+      ],
+    },
   ],
 };
 

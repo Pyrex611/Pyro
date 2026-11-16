@@ -15,6 +15,14 @@ import {
   moltsetsLinkedinToBestEmail,
   moltsetsLinkedinToPersonalEmail,
   moltsetsLinkedinToMobilePhone,
+  moltsetsLinkedinToBusinessEmail,
+  moltsetsLinkedinToBestPersonalEmail,
+  moltsetsReverseEmailLookup,
+  moltsetsReverseLinkedinLookup,
+  moltsetsSearchLinkedinProfile,
+  moltsetsSearchBusinessEmailByName,
+  moltsetsSearchBusinessProfileByName,
+  moltsetsEmailToLinkedin,
 } from "@/lib/providers/moltsets";
 
 export const runtime = "nodejs";
@@ -229,6 +237,52 @@ export async function POST(req: NextRequest) {
         candidates = out.candidates;
       } else if (toolId === "linkedin_to_best_email") {
         const out = await moltsetsLinkedinToBestEmail(String(input.linkedin_url));
+        rawRecords = out.rawRecords;
+        candidates = out.candidates;
+      } else if (toolId === "search_companies") {
+        // Was already implemented in lib/executors.ts but had no branch here, so the
+        // UI entry for it would run and silently "succeed" with 0 records.
+        const out = await searchMoltsetsCompanies({
+          query: input.query ? String(input.query) : "med spa",
+          limit: Number(input.limit || 10),
+        });
+        rawRecords = out.rawRecords;
+        candidates = out.candidates;
+      } else if (toolId === "linkedin_to_business_email") {
+        const out = await moltsetsLinkedinToBusinessEmail(String(input.linkedin_url));
+        rawRecords = out.rawRecords;
+        candidates = out.candidates;
+      } else if (toolId === "linkedin_to_best_personal_email_usa") {
+        const out = await moltsetsLinkedinToBestPersonalEmail(String(input.linkedin_url));
+        rawRecords = out.rawRecords;
+        candidates = out.candidates;
+      } else if (toolId === "reverse_email_lookup") {
+        const out = await moltsetsReverseEmailLookup(String(input.email));
+        rawRecords = out.rawRecords;
+        candidates = out.candidates;
+      } else if (toolId === "reverse_linkedin_lookup") {
+        const out = await moltsetsReverseLinkedinLookup(String(input.linkedin_url), String(input.includeExperience) === "true");
+        rawRecords = out.rawRecords;
+        candidates = out.candidates;
+      } else if (toolId === "email_to_linkedin") {
+        const out = await moltsetsEmailToLinkedin(String(input.email));
+        rawRecords = out.rawRecords;
+        candidates = out.candidates;
+      } else if (
+        toolId === "search_linkedin_profile" ||
+        toolId === "search_business_email_by_name" ||
+        toolId === "search_business_profile_by_name"
+      ) {
+        const nameAndCompany = {
+          fullName: input.fullName ? String(input.fullName) : undefined,
+          companyDomain: String(input.companyDomain || "").replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/\/.*$/, ""),
+        };
+        const out =
+          toolId === "search_linkedin_profile"
+            ? await moltsetsSearchLinkedinProfile(nameAndCompany)
+            : toolId === "search_business_email_by_name"
+              ? await moltsetsSearchBusinessEmailByName(nameAndCompany)
+              : await moltsetsSearchBusinessProfileByName(nameAndCompany, String(input.includeExperience) === "true");
         rawRecords = out.rawRecords;
         candidates = out.candidates;
       }

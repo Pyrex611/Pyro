@@ -461,6 +461,278 @@ export async function moltsetsLinkedinToMobilePhone(linkedinUrl: string) {
   return { rawRecords: [raw], candidates: [candidate], metadata: response.metadata };
 }
 
+// ============================================================================
+// 5. REVERSE LOOKUPS — resolve a bare email or LinkedIn URL into a full profile.
+// This is the "NPPES decision-maker -> full profile" and "SERP contact email ->
+// full profile" chain: NPPES and the SERP scraper can hand you a name+phone or
+// a bare email with no company context; these close that gap.
+// ============================================================================
+function personCandidateFromProfile(
+  r: any,
+  linkedinUrl: string | undefined,
+  sourceRefSeed: string
+): { rawRecord: RawRecord; candidate: LeadCandidate } {
+  const fullName = r.full_name || [r.first_name, r.last_name].filter(Boolean).join(" ") || undefined;
+  const company = r.company || {};
+  const isDeliverable = r.business_email_risk_score ? ["A", "B"].includes(r.business_email_risk_score) : Boolean(r.business_email);
+
+  const rawRecord: RawRecord = {
+    sourceId: "moltsets",
+    sourceRef: `rev_${Buffer.from(sourceRefSeed).toString("base64").substring(0, 16)}`,
+    payload: { linkedin_url: linkedinUrl, ...r },
+  };
+
+  const candidate: LeadCandidate = {
+    name: company.name || (fullName ? `${fullName}'s Company` : "Enriched Contact"),
+    niche: company.industry || company.linkedin_industry || "Enrichment",
+    website: company.website_url || (company.domain ? `https://${company.domain}` : undefined),
+    city: r.city || company.city || undefined,
+    state: r.state || company.state || undefined,
+    email: isDeliverable ? r.business_email : undefined,
+    decisionMaker: {
+      name: fullName,
+      title: r.title || r.position_summary || "Decision Maker",
+      email: isDeliverable ? r.business_email : undefined,
+      phone: r.phone || undefined,
+      confidence: isDeliverable ? "HIGH" : "MEDIUM",
+    },
+    signals: [
+      ...(linkedinUrl ? [{ type: "linkedin_url", value: linkedinUrl }] : []),
+      ...(r.seniority ? [{ type: "seniority", value: r.seniority }] : []),
+      ...(r.business_email_risk_score ? [{ type: "email_risk_score", value: r.business_email_risk_score }] : []),
+      ...(r.personal_email ? [{ type: "personal_email", value: r.personal_email }] : []),
+      ...(company.domain ? [{ type: "company_domain", value: company.domain }] : []),
+      ...(company.employee_range ? [{ type: "company_size", value: company.employee_range }] : []),
+      ...(company.revenue_range ? [{ type: "company_revenue_range", value: company.revenue_range }] : []),
+    ],
+  };
+
+  return { rawRecord, candidate };
+}
+
+/** Resolves a bare email (e.g. from a SERP scrape or a website crawl) into a full business profile. */
+export async function moltsetsReverseEmailLookup(email: string) {
+  const response = await callMoltsetsTool<any>("reverse_email_lookup", { email });
+  if (response.status === "not_found" || !response.results) {
+    return { rawRecords: [], candidates: [], metadata: response.metadata };
+  }
+  const { rawRecord, candidate } = personCandidateFromProfile(response.results, response.results.linkedin_url, email);
+  return { rawRecords: [rawRecord], candidates: [candidate], metadata: response.metadata };
+}
+
+/**
+ * Resolves a LinkedIn URL into MoltSets' most complete profile: name, title,
+ * seniority, business + personal email, and full company firmographics
+ * (industry, NAICS/SIC codes, headcount, revenue) in one call. Richer than
+ * linkedin_to_best_email, which only returns an email.
+ */
+export async function moltsetsReverseLinkedinLookup(linkedinUrl: string, includeExperience = false) {
+  const normalizedUrl = linkedinUrl.startsWith("http") ? linkedinUrl : `https://${linkedinUrl}`;
+  const response = await callMoltsetsTool<any>("reverse_linkedin_lookup", {
+    linkedin_url: normalizedUrl,
+    ...(includeExperience ? { include_experience: true } : {}),
+  });
+  if (response.status === "not_found" || !response.results) {
+    return { rawRecords: [], candidates: [], metadata: response.metadata };
+  }
+  const { rawRecord, candidate } = personCandidateFromProfile(response.results, normalizedUrl, normalizedUrl);
+  return { rawRecords: [rawRecord], candidates: [candidate], metadata: response.metadata };
+}
+
+// ============================================================================
+// 6. NAME + COMPANY DOMAIN FINDERS — the NPPES chain: NPPES gives you a
+// decision-maker's name but only sometimes an organization, never a domain.
+// These need a domain to work; pair with a company lookup (or the clinic's
+// known website) when NPPES itself doesn't supply one.
+// ============================================================================
+export interface MoltsetsNameAndCompanyInput {
+  fullName?: string;
+  firstName?: string;
+  lastName?: string;
+  companyDomain: string;
+}
+
+/** Finds a person's LinkedIn URL from their name + employer domain, without spending a full enrichment call. */
+export async function moltsetsSearchLinkedinProfile(input: MoltsetsNameAndCompanyInput) {
+  const payload: Record<string, any> = { company_domain: input.companyDomain };
+  if (input.fullName) payload.full_name = input.fullName;
+  if (input.firstName) payload.first_name = input.firstName;
+  if (input.lastName) payload.last_name = input.lastName;
+
+  const response = await callMoltsetsTool<any>("search_linkedin_profile", payload);
+  if (response.status === "not_found" || !response.results?.linkedin_url) {
+    return { rawRecords: [], candidates: [], metadata: response.metadata };
+  }
+
+  const r = response.results;
+  const raw: RawRecord = {
+    sourceId: "moltsets",
+    sourceRef: `li_search_${Buffer.from(r.linkedin_url).toString("base64").substring(0, 16)}`,
+    payload: r,
+  };
+  const candidate: LeadCandidate = {
+    name: `${input.fullName || [input.firstName, input.lastName].filter(Boolean).join(" ")}'s Company`,
+    niche: "Enrichment",
+    website: `https://${input.companyDomain}`,
+    decisionMaker: {
+      name: input.fullName || [input.firstName, input.lastName].filter(Boolean).join(" "),
+      title: r.title || "Decision Maker",
+      confidence: "MEDIUM",
+    },
+    signals: [{ type: "linkedin_url", value: r.linkedin_url }, { type: "company_domain", value: input.companyDomain }],
+  };
+  return { rawRecords: [raw], candidates: [candidate], metadata: response.metadata };
+}
+
+/** Finds a person's work email from their name + employer domain in one call (no LinkedIn URL needed upfront). */
+export async function moltsetsSearchBusinessEmailByName(input: MoltsetsNameAndCompanyInput) {
+  const payload: Record<string, any> = { company_domain: input.companyDomain };
+  if (input.fullName) payload.full_name = input.fullName;
+  if (input.firstName) payload.first_name = input.firstName;
+  if (input.lastName) payload.last_name = input.lastName;
+
+  const response = await callMoltsetsTool<any>("search_business_email_by_name", payload);
+  if (response.status === "not_found" || !response.results?.email) {
+    return { rawRecords: [], candidates: [], metadata: response.metadata };
+  }
+
+  const r = response.results;
+  const isDeliverable = r.risk_score === "A" || r.risk_score === "B";
+  const personName = input.fullName || [input.firstName, input.lastName].filter(Boolean).join(" ");
+  const raw: RawRecord = {
+    sourceId: "moltsets",
+    sourceRef: `biz_email_${Buffer.from(input.companyDomain + personName).toString("base64").substring(0, 16)}`,
+    payload: r,
+  };
+  const candidate: LeadCandidate = {
+    name: `${personName}'s Company`,
+    niche: "Enrichment",
+    website: `https://${input.companyDomain}`,
+    email: isDeliverable ? r.email : undefined,
+    decisionMaker: {
+      name: personName,
+      title: "Decision Maker",
+      email: isDeliverable ? r.email : undefined,
+      confidence: isDeliverable ? "HIGH" : "MEDIUM",
+    },
+    signals: [
+      ...(r.linkedin_url ? [{ type: "linkedin_url", value: r.linkedin_url }] : []),
+      ...(r.risk_score ? [{ type: "email_risk_score", value: r.risk_score }] : []),
+      { type: "company_domain", value: input.companyDomain },
+    ],
+  };
+  return { rawRecords: [raw], candidates: [candidate], metadata: response.metadata };
+}
+
+/** Finds a person's full business profile (title, firmographics, emails) from their name + employer domain. */
+export async function moltsetsSearchBusinessProfileByName(input: MoltsetsNameAndCompanyInput, includeExperience = false) {
+  const payload: Record<string, any> = { company_domain: input.companyDomain };
+  if (input.fullName) payload.full_name = input.fullName;
+  if (input.firstName) payload.first_name = input.firstName;
+  if (input.lastName) payload.last_name = input.lastName;
+  if (includeExperience) payload.include_experience = true;
+
+  const response = await callMoltsetsTool<any>("search_business_profile_by_name", payload);
+  if (response.status === "not_found" || !response.results) {
+    return { rawRecords: [], candidates: [], metadata: response.metadata };
+  }
+  const { rawRecord, candidate } = personCandidateFromProfile(
+    response.results,
+    response.results.linkedin_url,
+    input.companyDomain + (input.fullName || input.lastName || "")
+  );
+  return { rawRecords: [rawRecord], candidates: [candidate], metadata: response.metadata };
+}
+
+// ============================================================================
+// 7. EMAIL <-> LINKEDIN, and the two remaining email-finder siblings
+// ============================================================================
+
+/** Resolves a bare email to its highest-confidence LinkedIn profile URL. */
+export async function moltsetsEmailToLinkedin(email: string) {
+  const response = await callMoltsetsTool<any>("email_to_linkedin", { email });
+  if (response.status === "not_found" || !response.results?.linkedin_url) {
+    return { rawRecords: [], candidates: [], metadata: response.metadata };
+  }
+  const r = response.results;
+  const raw: RawRecord = {
+    sourceId: "moltsets",
+    sourceRef: `email_li_${Buffer.from(email).toString("base64").substring(0, 16)}`,
+    payload: { email, ...r },
+  };
+  const candidate: LeadCandidate = {
+    name: "Enriched Contact",
+    niche: "Enrichment",
+    email,
+    decisionMaker: { email, confidence: "MEDIUM" },
+    signals: [{ type: "linkedin_url", value: r.linkedin_url }],
+  };
+  return { rawRecords: [raw], candidates: [candidate], metadata: response.metadata };
+}
+
+/** Work-email-only sibling of linkedin_to_best_email (no personal-email fallback). */
+export async function moltsetsLinkedinToBusinessEmail(linkedinUrl: string) {
+  const normalizedUrl = linkedinUrl.startsWith("http") ? linkedinUrl : `https://${linkedinUrl}`;
+  const response = await callMoltsetsTool<any>("linkedin_to_business_email", { linkedin_url: normalizedUrl });
+  if (response.status === "not_found" || !response.results?.email) {
+    return { rawRecords: [], candidates: [], metadata: response.metadata };
+  }
+  const r = response.results;
+  const isDeliverable = r.risk_score === "A" || r.risk_score === "B";
+  const raw: RawRecord = {
+    sourceId: "moltsets",
+    sourceRef: `li_biz_${Buffer.from(normalizedUrl).toString("base64").substring(0, 16)}`,
+    payload: { linkedin_url: normalizedUrl, ...r },
+  };
+  const candidate: LeadCandidate = {
+    name: "Enriched Professional (Business Email)",
+    niche: "Enrichment",
+    email: isDeliverable ? r.email : undefined,
+    decisionMaker: { email: isDeliverable ? r.email : undefined, confidence: isDeliverable ? "HIGH" : "MEDIUM" },
+    signals: [
+      { type: "linkedin_url", value: normalizedUrl },
+      ...(r.risk_score ? [{ type: "email_risk_score", value: r.risk_score }] : []),
+    ],
+  };
+  return { rawRecords: [raw], candidates: [candidate], metadata: response.metadata };
+}
+
+/** Highest-confidence personal email in one call (vs. linkedin_to_personal_email_usa's plain lookup). US-only. */
+export async function moltsetsLinkedinToBestPersonalEmail(linkedinUrl: string) {
+  const normalizedUrl = linkedinUrl.startsWith("http") ? linkedinUrl : `https://${linkedinUrl}`;
+  const response = await callMoltsetsTool<any>("linkedin_to_best_personal_email_usa", { linkedin_url: normalizedUrl });
+  if (response.status === "not_found" || !response.results?.email) {
+    return { rawRecords: [], candidates: [], metadata: response.metadata };
+  }
+  const r = response.results;
+  const isDeliverable = r.risk_score === "A" || r.risk_score === "B";
+  const raw: RawRecord = {
+    sourceId: "moltsets",
+    sourceRef: `li_best_pers_${Buffer.from(normalizedUrl).toString("base64").substring(0, 16)}`,
+    payload: { linkedin_url: normalizedUrl, ...r },
+  };
+  const candidate: LeadCandidate = {
+    name: "Enriched US Professional (Best Personal Email)",
+    niche: "Enrichment",
+    email: isDeliverable ? r.email : undefined,
+    decisionMaker: { email: isDeliverable ? r.email : undefined, confidence: isDeliverable ? "HIGH" : "MEDIUM" },
+    signals: [
+      { type: "linkedin_url", value: normalizedUrl },
+      ...(r.risk_score ? [{ type: "email_risk_score", value: r.risk_score }] : []),
+    ],
+  };
+  return { rawRecords: [raw], candidates: [candidate], metadata: response.metadata };
+}
+
+export async function getMoltsetsBilling() {
+  try {
+    const res = await callMoltsetsTool<any>("get_billing", {});
+    return { active: true, billing: res.results };
+  } catch (err: any) {
+    return { active: false, error: err.message };
+  }
+}
+
 export async function getMoltsetsAccountUsage() {
   try {
     const res = await callMoltsetsTool<any>("get_account", {});

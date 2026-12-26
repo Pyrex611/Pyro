@@ -5,20 +5,7 @@ import { config, isNeonConfigured } from "@/lib/config";
 import { NeonStore, type LeadCandidate, type RawRecord } from "@pyro/core";
 import { searchNppesRegistry } from "@/lib/providers/nppes";
 import { startApifyToolRun } from "@/lib/providers/apify";
-import {
-  searchMoltsetsPeople,
-  searchMoltsetsCompanies,
-  findDecisionMakersForDomains,
-  moltsetsLinkedinToBestEmail,
-  moltsetsLinkedinToBusinessEmail,
-  moltsetsLinkedinToBestPersonalEmail,
-  moltsetsReverseEmailLookup,
-  moltsetsReverseLinkedinLookup,
-  moltsetsSearchLinkedinProfile,
-  moltsetsSearchBusinessEmailByName,
-  moltsetsSearchBusinessProfileByName,
-  moltsetsEmailToLinkedin,
-} from "@/lib/providers/moltsets";
+import { executeMoltsetsTool, loadExcludedDomains } from "@/lib/provider-dispatch";
 import { chargeBudget, BudgetExceededError } from "@/lib/budget";
 import { getToolSpec } from "@/lib/tool-catalog";
 
@@ -180,107 +167,8 @@ export async function POST(req: NextRequest) {
 
       try {
         await chargeBudget(pool, toolSpec.estimateUnits(input), { providerId, toolId, runId });
-
-        let excludedDomains: string[] = [];
-        try {
-          const suppRes = await pool.query(`SELECT value FROM suppression WHERE kind = 'domain' LIMIT 100`);
-          excludedDomains = suppRes.rows.map((r: any) => r.value.trim().toLowerCase());
-        } catch {}
-
-        let rawRecords: RawRecord[] = [];
-        let candidates: LeadCandidate[] = [];
-
-        if (toolId === "search_people") {
-          let seniority: string[] | undefined;
-          if (input.seniority_preset === "all_executives") {
-            seniority = ["Owner", "C Suite", "Partner", "VP", "Head", "Director"];
-          } else if (input.seniority_preset === "owners_only") {
-            seniority = ["Owner", "Partner"];
-          }
-
-          const out = await searchMoltsetsPeople({
-            title: input.title ? String(input.title) : undefined,
-            country: input.country ? String(input.country) : "United States",
-            state: input.state ? String(input.state) : undefined,
-            seniority,
-            limit: Number(input.limit || 20),
-            maxPerCompany: Number(input.maxPerCompany || 2),
-            exclude_company_domain: excludedDomains,
-          });
-          rawRecords = out.rawRecords;
-          candidates = out.candidates;
-        } else if (toolId === "batch_domains") {
-          const rawDomains = String(input.domains || "");
-          const domainList = rawDomains
-            .split(/[\n,]/)
-            .map((d) => d.trim().replace(/^https?:\/\//, "").replace(/\/.*$/, ""))
-            .filter(Boolean);
-          const out = await findDecisionMakersForDomains(domainList, {
-            title: input.title ? String(input.title) : undefined,
-            limit: Number(input.limit || 25),
-            maxPerCompany: Number(input.maxPerCompany || 2),
-            excludedDomains,
-          });
-          rawRecords = out.rawRecords;
-          candidates = out.candidates;
-        } else if (toolId === "search_companies") {
-          const out = await searchMoltsetsCompanies({
-            query: input.query ? String(input.query) : "med spa",
-            limit: Number(input.limit || 10),
-          });
-          rawRecords = out.rawRecords;
-          candidates = out.candidates;
-        } else if (toolId === "linkedin_to_best_email") {
-          const out = await moltsetsLinkedinToBestEmail(String(input.linkedin_url || ""));
-          rawRecords = out.rawRecords;
-          candidates = out.candidates;
-        } else if (toolId === "linkedin_to_business_email") {
-          const out = await moltsetsLinkedinToBusinessEmail(String(input.linkedin_url || ""));
-          rawRecords = out.rawRecords;
-          candidates = out.candidates;
-        } else if (toolId === "linkedin_to_best_personal_email_usa") {
-          const out = await moltsetsLinkedinToBestPersonalEmail(String(input.linkedin_url || ""));
-          rawRecords = out.rawRecords;
-          candidates = out.candidates;
-        } else if (toolId === "reverse_email_lookup") {
-          const out = await moltsetsReverseEmailLookup(String(input.email || ""));
-          rawRecords = out.rawRecords;
-          candidates = out.candidates;
-        } else if (toolId === "reverse_linkedin_lookup") {
-          const out = await moltsetsReverseLinkedinLookup(
-            String(input.linkedin_url || ""),
-            String(input.includeExperience) === "true"
-          );
-          rawRecords = out.rawRecords;
-          candidates = out.candidates;
-        } else if (toolId === "email_to_linkedin") {
-          const out = await moltsetsEmailToLinkedin(String(input.email || ""));
-          rawRecords = out.rawRecords;
-          candidates = out.candidates;
-        } else if (
-          toolId === "search_linkedin_profile" ||
-          toolId === "search_business_email_by_name" ||
-          toolId === "search_business_profile_by_name"
-        ) {
-          const nameAndCompany = {
-            fullName: input.fullName ? String(input.fullName) : undefined,
-            companyDomain: String(input.companyDomain || "")
-              .replace(/^https?:\/\//, "")
-              .replace(/^www\./, "")
-              .replace(/\/.*$/, ""),
-          };
-          const out =
-            toolId === "search_linkedin_profile"
-              ? await moltsetsSearchLinkedinProfile(nameAndCompany)
-              : toolId === "search_business_email_by_name"
-                ? await moltsetsSearchBusinessEmailByName(nameAndCompany)
-                : await moltsetsSearchBusinessProfileByName(nameAndCompany, String(input.includeExperience) === "true");
-          rawRecords = out.rawRecords;
-          candidates = out.candidates;
-        } else {
-          throw new Error(`No MoltSets dispatcher registered for tool: ${toolId}`);
-        }
-
+        const excludedDomains = await loadExcludedDomains(pool);
+        const { rawRecords, candidates } = await executeMoltsetsTool(toolId, input, { excludedDomains });
         const batch = rawRecords.map((raw, i) => ({ raw, candidate: candidates[i]! }));
         const dedupedCount = rawRecords.length ? await store.ingestBatch(runId, `moltsets:${toolId}`, batch) : 0;
 

@@ -7,6 +7,12 @@ export const config = {
   ).trim(),
   gmapsServiceToken: (process.env.GMAPS_SERVICE_TOKEN ?? "").trim(),
   webhookSecret: (process.env.PYRO_WEBHOOK_SECRET ?? "").trim(),
+  publicUrl: (
+    process.env.PYRO_PUBLIC_URL ||
+    (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "")
+  )
+    .trim()
+    .replace(/\/$/, ""),
 };
 
 export const isNeonConfigured = () => config.databaseUrl.length > 0;

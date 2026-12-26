@@ -27,6 +27,16 @@ export function buildFacebookAdsUrl(query: string, country = "ALL"): string {
 
 const APIFY_API_BASE = "https://api.apify.com/v2";
 
+export interface ApifyWebhookDefinition {
+  eventTypes: string[];
+  requestUrl: string;
+  idempotencyKey?: string;
+}
+
+export function encodeApifyWebhooks(webhooks: ApifyWebhookDefinition[]): string {
+  return Buffer.from(JSON.stringify(webhooks), "utf8").toString("base64");
+}
+
 function apifyHeaders(extra: Record<string, string> = {}): Record<string, string> {
   if (!config.apifyToken) {
     throw new Error("APIFY_TOKEN is missing. Please add it to your environment variables.");
@@ -46,13 +56,20 @@ async function apifyError(res: Response, label: string): Promise<Error> {
 // LOW-LEVEL APIFY REST ENGINE (ASYNC START + POLLING)
 // ============================================================================
 
-export async function startApifyActorRun(actorId: string, input: Record<string, any>): Promise<{
+export async function startApifyActorRun(
+  actorId: string,
+  input: Record<string, any>,
+  options: { webhooks?: ApifyWebhookDefinition[] } = {}
+): Promise<{
   apifyRunId: string;
   defaultDatasetId: string;
   status: string;
 }> {
   const normalizedActorId = actorId.replace("/", "~");
-  const url = `${APIFY_API_BASE}/acts/${normalizedActorId}/runs`;
+  const url = new URL(`${APIFY_API_BASE}/acts/${normalizedActorId}/runs`);
+  if (options.webhooks?.length) {
+    url.searchParams.set("webhooks", encodeApifyWebhooks(options.webhooks));
+  }
 
   console.log(`[APIFY] Starting actor run: ${normalizedActorId}`);
 
@@ -185,7 +202,8 @@ export async function callApifyActor<T = any>(
 
 async function startApifyToolRun(
   toolId: string,
-  input: Record<string, any>
+  input: Record<string, any>,
+  options: { webhooks?: ApifyWebhookDefinition[] } = {}
 ): Promise<{ actorId: string; apifyRunId: string; defaultDatasetId: string; status: string }> {
   let actorId: string;
   let actorInput: Record<string, any>;
@@ -246,11 +264,20 @@ async function startApifyToolRun(
       language: "en",
       skipClosedPlaces: true,
     };
+  } else if (toolId === "website-crawler") {
+    actorId = "apify/website-content-crawler";
+    const rawUrl = String(input.url || "").trim();
+    if (!rawUrl) throw new Error("website-crawler requires input.url");
+    actorInput = {
+      startUrls: [{ url: rawUrl.startsWith("http") ? rawUrl : `https://${rawUrl}` }],
+      maxCrawlPages: Math.min(Math.max(Number(input.maxCrawlPages || 5), 1), 20),
+      crawlerType: "cheerio",
+    };
   } else {
     throw new Error(`Unsupported Apify tool: ${toolId}`);
   }
 
-  const started = await startApifyActorRun(actorId, actorInput);
+  const started = await startApifyActorRun(actorId, actorInput, options);
   return { actorId, ...started };
 }
 
@@ -277,6 +304,12 @@ export function mapApifyDatasetItems(
   }
   if (toolId === "google-maps") {
     return mapGooglePlacesItems(items, String(input.keyword || "places"));
+  }
+  if (toolId === "website-crawler") {
+    return mapWebsiteCrawlerItems(items, {
+      url: String(input.url || ""),
+      companyName: input.companyName ? String(input.companyName) : undefined,
+    });
   }
   throw new Error(`No Apify dataset mapper registered for tool: ${toolId}`);
 }
@@ -541,19 +574,10 @@ export function mapGooglePlacesItems(items: any[], keyword: string) {
 }
 
 
-export async function runApifyWebsiteContentCrawler(input: {
-  url: string;
-  companyName?: string;
-}): Promise<{ rawRecords: RawRecord[]; candidates: LeadCandidate[] }> {
-  const targetUrl = input.url.startsWith("http") ? input.url : `https://${input.url}`;
-  const actorInput = {
-    startUrls: [{ url: targetUrl }],
-    maxCrawlPages: 5,
-    crawlerType: "cheerio",
-  };
-
-  const items = await callApifyActor<any>("apify/website-content-crawler", actorInput, 45);
-
+export function mapWebsiteCrawlerItems(
+  items: any[],
+  input: { url: string; companyName?: string }
+): { rawRecords: RawRecord[]; candidates: LeadCandidate[] } {
   const rawRecords: RawRecord[] = [];
   const candidates: LeadCandidate[] = [];
 
@@ -562,7 +586,6 @@ export async function runApifyWebsiteContentCrawler(input: {
 
     const emailMatches = rawText.match(/([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/gi) || [];
 
-    // Clean, strictly-typed single-pass extraction
     const uniqueEmails: string[] = [];
     const seenEmails = new Set<string>();
 
@@ -579,7 +602,7 @@ export async function runApifyWebsiteContentCrawler(input: {
       }
     }
 
-    const phoneMatches = rawText.match(/(?:\+?1\s*(?:[.-]\s*)?)?(?:\(\s*([2-9]1[02-9]|[2-9][02-8]1|[2-9][02-8][02-9])\s*\)|([2-9]1[02-9]|[2-9][02-8]1|[2-9][02-8][02-9]))\s*(?:[.-]\s*)?([2-9]1[02-9]|[2-9][02-8][02-9])\s*(?:[.-]\s*)?([0-9]{4})/gi) || [];
+    const phoneMatches = rawText.match(/(?:\+?1\s*(?:[.-]\s*)?)?(?:\(\s*([2-9]1[02-9]|[2-9][02-8]1|[2-9][02-8][02-9])\s*\)|([2-9]1[02-9]|[2-9][02-8]1|[2-9][02-8][02-9]))\s*(?:[.-]\s*)?([2-9]1[02-9]|[2-9][02-8]1|[2-9][02-8][02-9])\s*(?:[.-]\s*)?([0-9]{4})/gi) || [];
 
     const raw: RawRecord = {
       sourceId: "apify:website-crawler",
@@ -607,4 +630,19 @@ export async function runApifyWebsiteContentCrawler(input: {
   }
 
   return { rawRecords, candidates };
+}
+
+export async function runApifyWebsiteContentCrawler(input: {
+  url: string;
+  companyName?: string;
+}): Promise<{ rawRecords: RawRecord[]; candidates: LeadCandidate[] }> {
+  const targetUrl = input.url.startsWith("http") ? input.url : `https://${input.url}`;
+  const actorInput = {
+    startUrls: [{ url: targetUrl }],
+    maxCrawlPages: 5,
+    crawlerType: "cheerio",
+  };
+
+  const items = await callApifyActor<any>("apify/website-content-crawler", actorInput, 45);
+  return mapWebsiteCrawlerItems(items, input);
 }

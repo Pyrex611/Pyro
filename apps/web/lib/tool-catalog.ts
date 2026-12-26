@@ -50,6 +50,11 @@ const TOOL_SPECS: ToolSpec[] = [
   },
   {
     providerId: "apify",
+    toolId: "website-crawler",
+    estimateUnits: (input) => ({ "apify.items": clampInt(input.maxCrawlPages, 5, 1, 20) }),
+  },
+  {
+    providerId: "apify",
     toolId: "serp-leads",
     estimateUnits: (input) => ({ "apify.items": serpPages(input) }),
   },

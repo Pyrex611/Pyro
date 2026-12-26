@@ -161,7 +161,13 @@ describe("field discovery (auto-capture of unmapped raw fields)", () => {
 });
 
 describe("budget", () => {
-  it("is strict by default: an undeclared cost unit has zero allowance", () => {
+  it("leaves undeclared cost units unlimited by default", () => {
+    const b = new Budget({});
+    expect(b.remaining("apify.usd")).toBe(Infinity);
+    expect(() => b.spend("apify.usd", 1)).not.toThrow();
+  });
+
+  it("can be made strict: an undeclared cost unit then has zero allowance", () => {
     const b = new Budget({}, true);
     expect(() => b.spend("apify.usd", 1)).toThrow(BudgetExceeded);
   });

@@ -6,6 +6,7 @@ export interface BudgetContext {
   providerId: string;
   toolId: string;
   runId?: string;
+  workflowRunId?: string;
   metadata?: Record<string, unknown>;
 }
 
@@ -18,7 +19,7 @@ export class BudgetExceededError extends Error {
   ) {
     super(
       cap === 0
-        ? `Budget cap for "${unit}" is not configured. Add a positive number to BUDGET_CAPS.`
+        ? `Budget cap for "${unit}" is set to 0; spend denied.`
         : `Budget exceeded for "${unit}": requested ${requested}, remaining ${remaining} of ${cap}.`
     );
     this.name = "BudgetExceededError";
@@ -60,9 +61,9 @@ async function sumSpend(client: PoolClient, unit: string): Promise<number> {
 }
 
 /**
- * Atomically checks every cost unit against BUDGET_CAPS and records the spend.
- * Serializes per unit with an advisory lock, so concurrent serverless requests
- * cannot both pass the check and overspend.
+ * Atomically checks every configured cost unit against BUDGET_CAPS and records the spend.
+ * A unit without a configured cap is tracked but unlimited. Serializes per unit with an
+ * advisory lock, so concurrent serverless requests cannot both pass a cap check and overspend.
  */
 export async function chargeBudget(
   pool: Pool,
@@ -88,7 +89,8 @@ export async function chargeBudget(
     for (const [unit, amount] of requested) {
       const cap = caps[unit];
       if (cap === undefined) {
-        throw new BudgetExceededError(unit, amount, 0, 0);
+        remainingByUnit[unit] = Number.POSITIVE_INFINITY;
+        continue;
       }
       const used = await sumSpend(client, unit);
       const remaining = Math.max(cap - used, 0);
@@ -100,14 +102,15 @@ export async function chargeBudget(
 
     for (const [unit, amount] of requested) {
       await client.query(
-        `INSERT INTO budget_ledger (unit, amount, provider_id, tool_id, run_id, metadata)
-         VALUES ($1, $2, $3, $4, $5, $6::jsonb)`,
+        `INSERT INTO budget_ledger (unit, amount, provider_id, tool_id, run_id, workflow_run_id, metadata)
+         VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)`,
         [
           unit,
           amount,
           context.providerId,
           context.toolId,
           context.runId ?? null,
+          context.workflowRunId ?? null,
           JSON.stringify(context.metadata ?? {}),
         ]
       );

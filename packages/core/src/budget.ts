@@ -3,10 +3,10 @@ export class BudgetExceeded extends Error {
     super(`Budget exceeded for "${key}": requested ${requested}, remaining ${remaining}`);
   }
 }
-/** Hard-stop budget guard. Strict by default: a cost unit with no cap has zero allowance. */
+/** Hard-stop budget guard. A cost unit with no configured cap is unlimited unless strict=true. */
 export class Budget {
   private used = new Map<string, number>();
-  constructor(private caps: Record<string, number> = {}, private strict = true) {}
+  constructor(private caps: Record<string, number> = {}, private strict = false) {}
   remaining(key: string): number {
     const cap = this.caps[key];
     if (cap === undefined) return this.strict ? 0 : Infinity;

@@ -11,6 +11,7 @@ export interface FieldDefinition {
   default: unknown;
   options?: { label: string; value: string }[];
   helperText?: string;
+  required?: boolean;
 }
 
 export interface ToolManifest {
@@ -122,6 +123,16 @@ export const apifyManifest: ProviderManifest = {
         { name: "city", label: "City & State", type: "text", placeholder: "Columbus, OH", default: "Columbus, OH" },
         { name: "keyword", label: "Keyword", type: "text", placeholder: "med spa", default: "med spa" },
         { name: "maxResults", label: "Max Places", type: "number", default: 20 },
+      ],
+    },
+    {
+      id: "website-crawler",
+      name: "Website Content Crawler (Clinic Research)",
+      description: "Crawls a clinic's public pages and extracts contact emails, phone numbers, and page text for research and qualification.",
+      fields: [
+        { name: "url", label: "Website URL", type: "text", placeholder: "https://glow-aesthetics.com", default: "", required: true },
+        { name: "companyName", label: "Company Name (Optional)", type: "text", placeholder: "Glow Aesthetics", default: "" },
+        { name: "maxCrawlPages", label: "Max Pages", type: "number", default: 5 },
       ],
     },
     {

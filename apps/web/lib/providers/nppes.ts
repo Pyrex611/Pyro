@@ -1,7 +1,10 @@
 import type { LeadCandidate, RawRecord } from "@pyro/core";
-import { normalizePhone } from "@pyro/core";
+import { normalizePhone } from "@pyro/core/normalize";
 
-const NPPES_API_URL = "https://npiregistry.cms.hhs.gov/api/?version=2.1";
+const NPPES_API_BASE = "https://npiregistry.cms.hhs.gov/api/";
+const MAX_PAGE_SIZE = 200;
+const MAX_TOTAL_RECORDS = 1200;
+const MAX_SKIP = 1000;
 
 export interface NppesSearchInput {
   city?: string;
@@ -12,52 +15,53 @@ export interface NppesSearchInput {
   limit?: number;
 }
 
+export interface NppesSearchMeta {
+  resultCount: number;
+  returned: number;
+  hasMore: boolean;
+  apiCeilingReached: boolean;
+  requests: number;
+}
+
+export interface NormalizedNppesInput {
+  city?: string;
+  state?: string;
+  postalCode?: string;
+  taxonomyDescription?: string;
+  enumerationType: "" | "NPI-1" | "NPI-2";
+  limit: number;
+}
+
 /**
  * Niche-driven NPPES taxonomy presets for PyrexxAI's 3 target niches: MedSpas,
  * Dental Clinics, Therapeutic Clinics. Values are real NUCC Health Care Provider
- * Taxonomy descriptions (nucc.org), verified against the live taxonomy code set
- * rather than guessed, since NPPES does a text match against this exact field.
+ * Taxonomy descriptions (nucc.org) and NPPES text-matches against this field.
  *
- * Why `recommendedEnumerationType` differs by niche:
- * - Dental Clinics and Therapeutic Clinics each have a real NUCC ORGANIZATIONAL
- *   taxonomy (NPI-2) - "Dental Clinic/Center" (261QD0000X) and "Mental Health
- *   Clinic/Center" (261QM0801X). Searching NPI-2 for these returns the clinic's
- *   own name AND its authorized official (the decision-maker) in a single record.
- * - MedSpas have NO equivalent NUCC organizational code - "med spa" isn't a
- *   licensed facility type NUCC recognizes. The only way to find med-spa-adjacent
- *   providers in NPPES is via the INDIVIDUAL (NPI-1) clinician taxonomies that
- *   commonly medically-direct them (Dermatology, Plastic Surgery, Nurse
- *   Practitioner, Family Medicine). Those NPI-1 records are a named person with
- *   no employer/clinic field in this API - not a missing feature, a gap in what
- *   NPPES tracks for individuals. Forcing NPI-2 here would just return unrelated
- *   hospitals/clinics that happen to employ a dermatologist, not medspas.
+ * Dental Clinics and Therapeutic Clinics have real NUCC ORGANIZATIONAL
+ * taxonomies (NPI-2), so one record carries the clinic name and its authorized
+ * official. MedSpas have no equivalent NUCC organizational code; those presets
+ * search individual clinicians (NPI-1), whose NPPES record has no employer or
+ * clinic name.
  */
 export interface NppesNichePreset {
   group: "MedSpas" | "Dental Clinics" | "Therapeutic Clinics";
   label: string;
-  value: string; // taxonomy_description sent to NPPES
+  value: string;
   recommendedEnumerationType: "" | "NPI-1" | "NPI-2";
 }
 
 export const NPPES_NICHE_PRESETS: NppesNichePreset[] = [
-  // --- MedSpas: no NUCC org code exists, so this searches the clinicians who
-  // medically direct them (NPI-1). Clinic name will usually be blank - that's
-  // structural, not a bug. See note above.
   { group: "MedSpas", label: "MedSpas — Dermatology (Medical Director, individual)", value: "Dermatology", recommendedEnumerationType: "NPI-1" },
   { group: "MedSpas", label: "MedSpas — Plastic Surgery (individual)", value: "Plastic Surgery", recommendedEnumerationType: "NPI-1" },
   { group: "MedSpas", label: "MedSpas — Facial Plastic Surgery (individual)", value: "Facial Plastic Surgery", recommendedEnumerationType: "NPI-1" },
   { group: "MedSpas", label: "MedSpas — Nurse Practitioner / Injector (individual)", value: "Nurse Practitioner", recommendedEnumerationType: "NPI-1" },
   { group: "MedSpas", label: "MedSpas — Family Medicine Director (individual)", value: "Family Medicine", recommendedEnumerationType: "NPI-1" },
 
-  // --- Dental Clinics: real NUCC org taxonomy exists (261QD0000X). This is the
-  // one-shot option - clinic name + authorized official in a single record.
   { group: "Dental Clinics", label: "Dental Clinics — Practice/Clinic (recommended)", value: "Dental Clinic/Center", recommendedEnumerationType: "NPI-2" },
   { group: "Dental Clinics", label: "Dental Clinics — General Dentist (individual)", value: "Dentist", recommendedEnumerationType: "NPI-1" },
   { group: "Dental Clinics", label: "Dental Clinics — Pediatric Dentistry (individual)", value: "Pediatric Dentistry", recommendedEnumerationType: "NPI-1" },
   { group: "Dental Clinics", label: "Dental Clinics — Orthodontics (individual)", value: "Orthodontics and Dentofacial Orthopedics", recommendedEnumerationType: "NPI-1" },
 
-  // --- Therapeutic Clinics: real NUCC org taxonomy exists (261QM0801X). This is
-  // the one-shot option - clinic name + authorized official in a single record.
   { group: "Therapeutic Clinics", label: "Therapeutic Clinics — Practice/Clinic (recommended)", value: "Mental Health Clinic/Center", recommendedEnumerationType: "NPI-2" },
   { group: "Therapeutic Clinics", label: "Therapeutic Clinics — Professional Counselor (individual)", value: "Professional Counselor", recommendedEnumerationType: "NPI-1" },
   { group: "Therapeutic Clinics", label: "Therapeutic Clinics — Marriage & Family Therapist (individual)", value: "Marriage & Family Therapist", recommendedEnumerationType: "NPI-1" },
@@ -68,128 +72,291 @@ function toTitleCase(str?: string): string {
   if (!str) return "";
   return str
     .toLowerCase()
-    .split(" ")
-    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-    .join(" ");
+    .replace(/(^|[\s\-/,'()])([a-z])/g, (_, prefix: string, char: string) => prefix + char.toUpperCase());
+}
+
+function cleanString(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed.length ? trimmed : undefined;
+}
+
+export function normalizeNppesInput(input: NppesSearchInput): NormalizedNppesInput {
+  const city = cleanString(input.city);
+  const state = cleanString(input.state)?.toUpperCase();
+  const postalCodeRaw = cleanString(input.postal_code);
+  const taxonomyDescription = cleanString(input.taxonomy_description);
+  const enumerationType = input.enumeration_type ?? "";
+
+  if (!city && !state && !postalCodeRaw) {
+    throw new Error("NPPES search requires at least one location filter: city, state, or postal_code.");
+  }
+  if (state && !/^[A-Z]{2}$/.test(state)) {
+    throw new Error(`Invalid NPPES state "${input.state}": use a 2-letter US state code.`);
+  }
+  if (postalCodeRaw && !/^\d{5}(-\d{4})?$/.test(postalCodeRaw)) {
+    throw new Error(`Invalid NPPES ZIP code "${input.postal_code}": use 5 digits.`);
+  }
+  if (enumerationType !== "" && enumerationType !== "NPI-1" && enumerationType !== "NPI-2") {
+    throw new Error(`Invalid NPPES enumeration_type "${String(enumerationType)}".`);
+  }
+
+  const requestedLimit = Number(input.limit ?? 20);
+  const limit = Number.isFinite(requestedLimit)
+    ? Math.min(Math.max(Math.trunc(requestedLimit), 1), MAX_TOTAL_RECORDS)
+    : 20;
+
+  return {
+    city,
+    state,
+    postalCode: postalCodeRaw ? postalCodeRaw.slice(0, 5) : undefined,
+    taxonomyDescription,
+    enumerationType,
+    limit,
+  };
+}
+
+function buildPageParams(
+  input: NormalizedNppesInput,
+  limit: number,
+  skip: number
+): URLSearchParams {
+  const params = new URLSearchParams({ version: "2.1" });
+  if (input.city) params.set("city", input.city);
+  if (input.state) params.set("state", input.state);
+  if (input.postalCode) params.set("postal_code", input.postalCode);
+  if (input.taxonomyDescription) params.set("taxonomy_description", input.taxonomyDescription);
+  if (input.enumerationType) params.set("enumeration_type", input.enumerationType);
+  params.set("limit", String(limit));
+  if (skip > 0) params.set("skip", String(skip));
+  return params;
+}
+
+async function sleep(ms: number): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function fetchNppesPage(params: URLSearchParams): Promise<{ results: any[]; resultCount: number }> {
+  const url = `${NPPES_API_BASE}?${params.toString()}`;
+  let lastError: unknown;
+
+  for (let attempt = 0; attempt < 3; attempt++) {
+    let res: Response;
+    try {
+      res = await fetch(url, {
+        method: "GET",
+        headers: { Accept: "application/json" },
+        signal: AbortSignal.timeout(15_000),
+      });
+    } catch (err: any) {
+      lastError = new Error(
+        err?.name === "TimeoutError" || err?.name === "AbortError"
+          ? "NPPES registry request timed out after 15s."
+          : `NPPES registry request failed: ${err?.message ?? "network error"}`
+      );
+      if (attempt < 2) {
+        await sleep(200 * 2 ** attempt);
+        continue;
+      }
+      throw lastError;
+    }
+
+    if (res.status === 429 || res.status >= 500) {
+      const errText = await res.text().catch(() => "Unknown NPPES error");
+      lastError = new Error(`NPPES registry returned HTTP ${res.status}: ${errText.slice(0, 300)}`);
+      if (attempt < 2) {
+        await sleep(200 * 2 ** attempt);
+        continue;
+      }
+      throw lastError;
+    }
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => "Unknown NPPES error");
+      throw new Error(`NPPES registry returned HTTP ${res.status}: ${errText.slice(0, 300)}`);
+    }
+
+    const data = await res.json().catch(() => null);
+    if (!data || typeof data !== "object") {
+      lastError = new Error("NPPES registry returned invalid JSON.");
+      if (attempt < 2) {
+        await sleep(200 * 2 ** attempt);
+        continue;
+      }
+      throw lastError;
+    }
+
+    const results = Array.isArray((data as any).results) ? ((data as any).results as any[]) : [];
+    const resultCount = Number((data as any).result_count ?? results.length) || 0;
+    return { results, resultCount };
+  }
+
+  throw lastError instanceof Error ? lastError : new Error("NPPES registry request failed.");
+}
+
+export function mapNppesRecord(
+  item: any,
+  input: Partial<NppesSearchInput> = {}
+): { raw: RawRecord; candidate: LeadCandidate } {
+  const npiNumber = String(item.number ?? "").trim();
+  const basic = item.basic ?? {};
+  const isOrg = item.enumeration_type === "NPI-2";
+
+  const taxonomies: any[] = Array.isArray(item.taxonomies) ? item.taxonomies : [];
+  const primaryTaxonomy = taxonomies.find((t) => t?.primary) || taxonomies[0] || {};
+  const specialtyDesc = primaryTaxonomy.desc
+    ? toTitleCase(String(primaryTaxonomy.desc))
+    : input.taxonomy_description
+      ? toTitleCase(String(input.taxonomy_description))
+      : "Healthcare";
+
+  const addresses: any[] = Array.isArray(item.addresses) ? item.addresses : [];
+  const locationAddr =
+    addresses.find((a) => a?.address_purpose === "LOCATION") ||
+    addresses.find((a) => a?.address_purpose === "MAILING") ||
+    addresses[0] ||
+    {};
+
+  const personName = [cleanString(basic.first_name), cleanString(basic.last_name)].filter(Boolean).join(" ");
+  const credential = cleanString(basic.credential);
+  const credentialSuffix = credential ? `, ${credential.toUpperCase().replace(/\./g, "")}` : "";
+
+  let businessName: string;
+  if (isOrg) {
+    const orgName = cleanString(basic.organization_name);
+    businessName = orgName ? toTitleCase(orgName) : `Organization ${npiNumber}`;
+  } else {
+    businessName = personName ? `${toTitleCase(personName)}${credentialSuffix}` : `NPI ${npiNumber}`;
+  }
+
+  const street = toTitleCase(
+    [cleanString(locationAddr.address_1), cleanString(locationAddr.address_2)].filter(Boolean).join(" ")
+  );
+  const city = toTitleCase(cleanString(locationAddr.city) || cleanString(input.city));
+  const state =
+    cleanString(locationAddr.state)?.toUpperCase() || cleanString(input.state)?.toUpperCase();
+  const zip = cleanString(locationAddr.postal_code)?.slice(0, 5) || cleanString(input.postal_code)?.slice(0, 5);
+  const fullAddress = [street, city, state, zip].filter(Boolean).join(", ");
+
+  const mailingAddr = addresses.find((a) => a?.address_purpose === "MAILING");
+  const rawPhone =
+    cleanString(locationAddr.telephone_number) ||
+    cleanString(basic.authorized_official_telephone_number) ||
+    cleanString(mailingAddr?.telephone_number);
+  const phone = rawPhone ? normalizePhone(rawPhone) : undefined;
+
+  let decisionMaker: LeadCandidate["decisionMaker"];
+  if (isOrg) {
+    const officialName = [
+      cleanString(basic.authorized_official_first_name),
+      cleanString(basic.authorized_official_last_name),
+    ]
+      .filter(Boolean)
+      .join(" ");
+    if (officialName) {
+      decisionMaker = {
+        name: toTitleCase(officialName),
+        title: toTitleCase(cleanString(basic.authorized_official_title_or_position) || "Authorized Official"),
+        phone: cleanString(basic.authorized_official_telephone_number)
+          ? normalizePhone(cleanString(basic.authorized_official_telephone_number))
+          : phone,
+        confidence: "MEDIUM",
+      };
+    }
+  } else if (personName) {
+    decisionMaker = {
+      name: toTitleCase(personName),
+      title: credential ? `${credential.toUpperCase().replace(/\./g, "")} / Healthcare Provider` : specialtyDesc,
+      phone,
+      confidence: "MEDIUM",
+    };
+  }
+
+  const signals: LeadCandidate["signals"] = [
+    { type: "npi_number", value: npiNumber },
+    { type: "enumeration_type", value: item.enumeration_type },
+    { type: "registry_entity_type", value: isOrg ? "organization" : "individual" },
+    { type: "taxonomy_code", value: primaryTaxonomy.code },
+    { type: "taxonomy_description", value: primaryTaxonomy.desc },
+    ...(primaryTaxonomy.license ? [{ type: "state_medical_license", value: primaryTaxonomy.license }] : []),
+    ...(basic.enumeration_date ? [{ type: "npi_enumeration_date", value: basic.enumeration_date }] : []),
+    ...(basic.last_updated ? [{ type: "npi_last_updated", value: basic.last_updated }] : []),
+    ...(taxonomies.length > 1 ? [{ type: "taxonomy_count", value: taxonomies.length }] : []),
+  ];
+
+  const raw: RawRecord = {
+    sourceId: "nppes",
+    sourceRef: npiNumber,
+    payload: item,
+  };
+
+  const candidate: LeadCandidate = {
+    name: businessName,
+    niche: specialtyDesc,
+    phone,
+    address: fullAddress || undefined,
+    city,
+    state,
+    zip,
+    npi: npiNumber,
+    decisionMaker,
+    signals,
+  };
+
+  return { raw, candidate };
 }
 
 export async function searchNppesRegistry(input: NppesSearchInput): Promise<{
   rawRecords: RawRecord[];
   candidates: LeadCandidate[];
+  meta: NppesSearchMeta;
 }> {
-  const p = new URLSearchParams();
-  if (input.city) p.set("city", input.city.trim());
-  if (input.state) p.set("state", input.state.trim().toUpperCase());
-  if (input.postal_code) p.set("postal_code", input.postal_code.trim().slice(0, 5));
-  if (input.taxonomy_description) p.set("taxonomy_description", input.taxonomy_description.trim());
-  if (input.enumeration_type) p.set("enumeration_type", input.enumeration_type);
-
-  p.set("limit", String(Math.min(Math.max(Number(input.limit || 20), 1), 200)));
-
-  const requestUrl = `${NPPES_API_URL}&${p.toString()}`;
-  console.log(`[NPPES] Querying federal registry: ${requestUrl}`);
-
-  const res = await fetch(requestUrl, {
-    method: "GET",
-    headers: { "Accept": "application/json" },
-  });
-
-  if (!res.ok) {
-    const errText = await res.text().catch(() => "Unknown NPPES error");
-    throw new Error(`NPPES Registry returned HTTP ${res.status}: ${errText.slice(0, 300)}`);
-  }
-
-  const data = await res.json().catch(() => ({}));
-  const results: any[] = data.results || [];
-  console.log(`[NPPES] Successfully retrieved ${results.length} verified medical entities.`);
-
+  const normalized = normalizeNppesInput(input);
   const rawRecords: RawRecord[] = [];
   const candidates: LeadCandidate[] = [];
+  const seenNpis = new Set<string>();
 
-  for (const item of results) {
-    const npiNumber = String(item.number);
-    const basic = item.basic || {};
-    const isOrg = item.enumeration_type === "NPI-2";
+  let skip = 0;
+  let requests = 0;
+  let resultCount = 0;
 
-    // 1. Resolve Practice / Clinic Name
-    let businessName = "";
-    if (isOrg && basic.organization_name) {
-      businessName = toTitleCase(basic.organization_name);
-    } else {
-      const docName = `${basic.first_name || ""} ${basic.last_name || ""}`.trim();
-      const credential = basic.credential ? `, ${basic.credential.toUpperCase().replace(/\./g, "")}` : ", MD";
-      businessName = toTitleCase(docName) + credential;
+  while (rawRecords.length < normalized.limit && skip <= MAX_SKIP) {
+    const pageLimit = Math.min(MAX_PAGE_SIZE, normalized.limit - rawRecords.length);
+    const params = buildPageParams(normalized, pageLimit, skip);
+
+    console.log(`[NPPES] Querying federal registry (skip=${skip}, limit=${pageLimit})`);
+    const page = await fetchNppesPage(params);
+    requests++;
+    resultCount = Math.max(resultCount, page.resultCount);
+
+    if (page.results.length === 0) break;
+
+    for (const item of page.results) {
+      const npi = String(item?.number ?? "").trim();
+      if (!npi || seenNpis.has(npi)) continue;
+      seenNpis.add(npi);
+      const mapped = mapNppesRecord(item, input);
+      rawRecords.push(mapped.raw);
+      candidates.push(mapped.candidate);
+      if (rawRecords.length >= normalized.limit) break;
     }
 
-    // 2. Resolve Physical Location Address (Filter LOCATION over MAILING)
-    const addresses: any[] = item.addresses || [];
-    const locationAddr = addresses.find((a) => a.address_purpose === "LOCATION") || addresses[0] || {};
-
-    const street = toTitleCase(locationAddr.address_1);
-    const city = toTitleCase(locationAddr.city) || input.city;
-    const state = locationAddr.state?.toUpperCase() || input.state;
-    const zip = locationAddr.postal_code ? locationAddr.postal_code.slice(0, 5) : undefined;
-    const fullAddress = [street, city, state, zip].filter(Boolean).join(", ");
-
-    // 3. Resolve Credentialed Direct Phone
-    const rawPhone = locationAddr.telephone_number || basic.authorized_official_telephone_number;
-    const phone = rawPhone ? normalizePhone(rawPhone) : undefined;
-
-    // 4. Resolve Decision Maker Dossier
-    let decisionMaker: any = undefined;
-    if (isOrg && (basic.authorized_official_first_name || basic.authorized_official_last_name)) {
-      const officialName = toTitleCase(
-        `${basic.authorized_official_first_name || ""} ${basic.authorized_official_last_name || ""}`.trim()
-      );
-      decisionMaker = {
-        name: officialName,
-        title: toTitleCase(basic.authorized_official_title_or_position || "Authorized Official / Director"),
-        phone: basic.authorized_official_telephone_number ? normalizePhone(basic.authorized_official_telephone_number) : phone,
-        confidence: "HIGH" as const,
-      };
-    } else if (!isOrg && (basic.first_name || basic.last_name)) {
-      decisionMaker = {
-        name: toTitleCase(`${basic.first_name || ""} ${basic.last_name || ""}`.trim()),
-        title: basic.credential ? `${basic.credential.toUpperCase()} / Practice Owner` : "Medical Director",
-        phone,
-        confidence: "HIGH" as const,
-      };
-    }
-
-    // 5. Medical Taxonomies
-    const taxonomies: any[] = item.taxonomies || [];
-    const primaryTaxonomy = taxonomies.find((t) => t.primary) || taxonomies[0] || {};
-    const specialtyDesc = primaryTaxonomy.desc ? toTitleCase(primaryTaxonomy.desc) : input.taxonomy_description || "Healthcare";
-
-    const raw: RawRecord = {
-      sourceId: "nppes",
-      sourceRef: npiNumber,
-      payload: item,
-    };
-
-    const candidate: LeadCandidate = {
-      name: businessName,
-      niche: specialtyDesc,
-      phone,
-      address: fullAddress || undefined,
-      city,
-      state,
-      zip,
-      npi: npiNumber,
-      decisionMaker,
-      signals: [
-        { type: "npi_number", value: npiNumber },
-        { type: "enumeration_type", value: item.enumeration_type },
-        { type: "taxonomy_code", value: primaryTaxonomy.code },
-        { type: "taxonomy_description", value: primaryTaxonomy.desc },
-        ...(primaryTaxonomy.license ? [{ type: "state_medical_license", value: primaryTaxonomy.license }] : []),
-        ...(basic.enumeration_date ? [{ type: "npi_enumeration_date", value: basic.enumeration_date }] : []),
-      ],
-    };
-
-    rawRecords.push(raw);
-    candidates.push(candidate);
+    skip += page.results.length;
+    if (rawRecords.length >= normalized.limit) break;
+    if (page.results.length < pageLimit) break;
+    if (resultCount > 0 && skip >= resultCount) break;
   }
 
-  return { rawRecords, candidates };
+  const returned = rawRecords.length;
+  return {
+    rawRecords,
+    candidates,
+    meta: {
+      resultCount: Math.max(resultCount, returned),
+      returned,
+      hasMore: Math.max(resultCount, returned) > returned,
+      apiCeilingReached: resultCount > MAX_TOTAL_RECORDS,
+      requests,
+    },
+  };
 }

@@ -13,16 +13,20 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
   const rawBody = await req.text();
   const signature = req.headers.get("x-pyro-signature") ?? "";
 
-  // 1. Verify HMAC-SHA256 Signature
-  if (config.webhookSecret) {
-    const hmac = createHmac("sha256", config.webhookSecret);
-    const expected = hmac.update(rawBody).digest("hex");
-    const sigBuf = Buffer.from(signature, "hex");
-    const expBuf = Buffer.from(expected, "hex");
+  // 1. Verify HMAC-SHA256 signature. Fail closed when no secret is configured.
+  if (!config.webhookSecret) {
+    return NextResponse.json(
+      { error: "PYRO_WEBHOOK_SECRET is not configured; webhook ingestion is disabled." },
+      { status: 503 }
+    );
+  }
+  const hmac = createHmac("sha256", config.webhookSecret);
+  const expected = hmac.update(rawBody).digest("hex");
+  const sigBuf = Buffer.from(signature, "hex");
+  const expBuf = Buffer.from(expected, "hex");
 
-    if (sigBuf.length !== expBuf.length || !timingSafeEqual(sigBuf, expBuf)) {
-      return NextResponse.json({ error: "Invalid HMAC signature" }, { status: 401 });
-    }
+  if (sigBuf.length !== expBuf.length || !timingSafeEqual(sigBuf, expBuf)) {
+    return NextResponse.json({ error: "Invalid HMAC signature" }, { status: 401 });
   }
 
   let body: any;

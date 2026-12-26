@@ -6,9 +6,7 @@ export const config = {
     process.env.GMAPS_SERVICE_URL || "https://gmaps-scraper-87643659933.us-central1.run.app"
   ).trim(),
   gmapsServiceToken: (process.env.GMAPS_SERVICE_TOKEN ?? "").trim(),
-  webhookSecret: (
-    process.env.PYRO_WEBHOOK_SECRET || "7f83b1657ff1fc53b92dc18148a1d65dfc2d4b1fa3d677284addd200126d9069"
-  ).trim(),
+  webhookSecret: (process.env.PYRO_WEBHOOK_SECRET ?? "").trim(),
 };
 
 export const isNeonConfigured = () => config.databaseUrl.length > 0;

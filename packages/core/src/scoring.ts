@@ -7,6 +7,11 @@ export interface ScoreResult {
 
 const GENERIC_NAME_PATTERN = /^(active facebook advertiser|advertiser|unnamed|hiring employer|enriched professional|enriched individual|unknown|facebook advertiser|enquiry)/i;
 const ROLE_TITLE_WORDS = /^(owner|founder|director|medical director|manager|doctor|physician|ceo|executive)$/i;
+const CREDENTIAL_WORDS = /\b(dr|mr|mrs|ms|md|do|dds|dmd|np|pa|phd|facp|faap)\b/gi;
+
+function comparablePersonName(value: string): string {
+  return value.toLowerCase().replace(CREDENTIAL_WORDS, "").replace(/[^a-z0-9]/g, "");
+}
 
 export function calculateLeadScore(lead: Partial<LeadCandidate>): ScoreResult {
   let score = 50;
@@ -19,10 +24,17 @@ export function calculateLeadScore(lead: Partial<LeadCandidate>): ScoreResult {
   const hasEmail = Boolean(lead.email && lead.email.includes("@"));
   const hasWebsite = Boolean(lead.website && lead.website.trim().length > 0);
 
-  // Strict Person Name Validation: Name must exist, have length > 2, and not just be a job title!
+  // Strict Person Name Validation: Name must exist, have length > 2, not just be a job title,
+  // and must not be the same person as the lead itself (an individual NPI is not its own clinic contact).
   const dmName = lead.decisionMaker?.name?.trim() || "";
-  const hasRealPersonName = Boolean(dmName.length >= 3 && !ROLE_TITLE_WORDS.test(dmName));
-  const hasDmTitleOnly = Boolean(!hasRealPersonName && lead.decisionMaker?.title && lead.decisionMaker.title.trim().length > 2);
+  const dmIsSamePersonAsLead =
+    Boolean(dmName) && comparablePersonName(dmName) === comparablePersonName(rawName);
+  const hasRealPersonName = Boolean(
+    dmName.length >= 3 && !ROLE_TITLE_WORDS.test(dmName) && !dmIsSamePersonAsLead
+  );
+  const hasDmTitleOnly = Boolean(
+    !hasRealPersonName && !dmIsSamePersonAsLead && lead.decisionMaker?.title && lead.decisionMaker.title.trim().length > 2
+  );
 
   const hasAds = lead.signals?.some((s) => s.type === "ad_active" && s.value === true);
   const reviewSignal = lead.signals?.find((s) => s.type === "review_count");

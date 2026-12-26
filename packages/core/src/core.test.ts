@@ -75,6 +75,25 @@ describe("lead scoring", () => {
     expect(score).toBeGreaterThan(80);
   });
 
+  it("does not award a decision-maker bonus when the contact is the lead itself", () => {
+    const asIndividual = calculateLeadScore({
+      name: "Dr. Jane Doe, MD",
+      niche: "Dermatology",
+      phone: "+16145550101",
+      decisionMaker: { name: "Jane Doe", title: "MD / Healthcare Provider", confidence: "MEDIUM" },
+      signals: [{ type: "registry_entity_type", value: "individual" }],
+    });
+    const asClinic = calculateLeadScore({
+      name: "Glow Aesthetics",
+      niche: "Dermatology",
+      phone: "+16145550101",
+      decisionMaker: { name: "Jane Doe", title: "Medical Director", confidence: "MEDIUM" },
+      signals: [],
+    });
+    expect(asIndividual.reasons.some((r) => r.includes("decision-maker"))).toBe(false);
+    expect(asClinic.reasons.some((r) => r.includes("decision-maker"))).toBe(true);
+  });
+
   it("clamps scores to the 0-100 range", () => {
     const { score } = calculateLeadScore({ name: "", niche: "x", signals: [] });
     expect(score).toBeGreaterThanOrEqual(0);

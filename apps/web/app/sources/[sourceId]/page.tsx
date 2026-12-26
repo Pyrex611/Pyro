@@ -301,6 +301,14 @@ export default function DynamicSourcePage() {
                 </div>
               )}
 
+              {runResult.meta && (runResult.meta.hasMore || runResult.meta.apiCeilingReached) && (
+                <div className="p-3 bg-amber-50 rounded border border-amber-200 text-xs text-amber-800">
+                  Matches: {runResult.meta.resultCount}. Returned: {runResult.meta.returned}.
+                  {runResult.meta.hasMore && " Narrow by ZIP or taxonomy to capture the rest."}
+                  {runResult.meta.apiCeilingReached && " This query exceeds the CMS 1,200-record API ceiling; split it into smaller geographic slices."}
+                </div>
+              )}
+
               <div className="grid grid-cols-2 gap-4 pt-2">
                 <div className="bg-white p-4 rounded border text-center" style={{ borderColor: "var(--border)" }}>
                   <div className="text-xs text-gray-500">Raw Records Found</div>

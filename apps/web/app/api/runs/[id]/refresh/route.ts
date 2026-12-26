@@ -1,14 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getDbPool } from "@/lib/db";
-import { isNeonConfigured } from "@/lib/config";
-import { NeonStore, type LeadCandidate } from "@pyro/core";
-import {
-  mapFacebookAdsItems,
-  mapLinkedinJobsItems,
-  mapGoogleSearchItems,
-  mapSerpLeadItems,
-  mapGooglePlacesItems,
-} from "@/lib/providers/apify";
+import { config, isNeonConfigured } from "@/lib/config";
+import { NeonStore } from "@pyro/core";
+import { mapApifyDatasetItems } from "@/lib/providers/apify";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -30,7 +24,14 @@ export async function POST(_req: NextRequest, { params }: { params: { id: string
 
     const run = runRes.rows[0];
     const sourceId = run.source_id || "";
-    const toolId = sourceId.split(":")[1] || "gmaps";
+    if (!sourceId.startsWith("apify:")) {
+      return NextResponse.json(
+        { error: "Raw re-parse is currently supported for Apify runs only." },
+        { status: 400 }
+      );
+    }
+    const rawToolId = sourceId.split(":")[1] || "google-maps";
+    const toolId = rawToolId === "gmaps" ? "google-maps" : rawToolId;
 
     // 2. Fetch raw records already stored in Neon for this run
     const rawRes = await pool.query(
@@ -43,32 +44,11 @@ export async function POST(_req: NextRequest, { params }: { params: { id: string
     }
 
     const items = rawRes.rows.map((r: any) => r.payload);
-    let candidates: LeadCandidate[] = [];
+    const mapped = mapApifyDatasetItems(toolId, items, run.input || {});
+    const candidates = mapped.candidates;
 
-    // 3. Re-evaluate through updated mappers
-    if (toolId === "facebook-ads") {
-      const out = mapFacebookAdsItems(items, run.input?.query || "Healthcare Ads");
-      candidates = out.candidates;
-    } else if (toolId === "linkedin-jobs") {
-      const out = mapLinkedinJobsItems(items, run.input?.keywords || "Healthcare Hiring");
-      candidates = out.candidates;
-    } else if (toolId === "google-search") {
-      const out = mapGoogleSearchItems(items, run.input?.queries || "Search");
-      candidates = out.candidates;
-    } else if (toolId === "serp-leads") {
-      const queryList = String(run.input?.queries || "Search")
-        .split(/\r?\n/)
-        .map((q: string) => q.trim())
-        .filter(Boolean);
-      const out = mapSerpLeadItems(items, queryList);
-      candidates = out.candidates;
-    } else {
-      const out = mapGooglePlacesItems(items, run.input?.keyword || "healthcare");
-      candidates = out.candidates;
-    }
-
-    // 4. Re-ingest into Neon with fresh deduplication and v2.1 intelligent scoring
-    const store = new NeonStore(process.env.DATABASE_URL!);
+    // 4. Re-ingest into Neon with fresh deduplication and scoring
+    const store = new NeonStore(config.databaseUrl);
     const batch = rawRes.rows.map((r: any, i: number) => ({
       raw: { sourceId: r.source_id, sourceRef: r.source_ref, payload: r.payload },
       candidate: candidates[i]!,

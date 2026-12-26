@@ -4,6 +4,7 @@ import { isNeonConfigured } from "@/lib/config";
 import { searchMoltsetsPeople, moltsetsLinkedinToBestEmail, moltsetsLinkedinToMobilePhone } from "@/lib/providers/moltsets";
 import { runApifyWebsiteContentCrawler } from "@/lib/providers/apify";
 import { calculateLeadScore } from "@pyro/core";
+import { chargeBudget, BudgetExceededError } from "@/lib/budget";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -43,10 +44,17 @@ export async function POST(req: NextRequest) {
 
       let discoveredStaff: any[] = [];
       let toolUsed = "moltsets:search_people";
+      let enrichedEmail: string | undefined;
+      let enrichedPhone: string | undefined;
 
       // Strategy A: If domain exists, search decision makers across MoltSets
       if (domain) {
         console.log(`[ENRICH] Searching decision-makers for domain: ${domain}`);
+        await chargeBudget(pool, { "moltsets.records": 10 }, {
+          providerId: "moltsets",
+          toolId: "enrich_company_people",
+          metadata: { entityId: company.id, domain },
+        });
         const moltsetsRes = await searchMoltsetsPeople({
           company_domain: [domain],
           seniority: ["Owner", "C Suite", "Partner", "VP", "Head", "Director"],
@@ -60,8 +68,15 @@ export async function POST(req: NextRequest) {
       if (discoveredStaff.length === 0 && company.website) {
         console.log(`[ENRICH] Running Apify Website Content Crawler on: ${company.website}`);
         toolUsed = "apify:website-crawler";
+        await chargeBudget(pool, { "apify.items": 5 }, {
+          providerId: "apify",
+          toolId: "website-crawler",
+          metadata: { entityId: company.id, website: company.website },
+        });
         const crawlerRes = await runApifyWebsiteContentCrawler({ url: company.website, companyName: company.name });
         discoveredStaff = crawlerRes.candidates;
+        enrichedEmail = crawlerRes.candidates.find((c) => c.email)?.email;
+        enrichedPhone = crawlerRes.candidates.find((c) => c.phone)?.phone;
       }
 
       // Attach newly discovered staff to personnel table
@@ -87,11 +102,13 @@ export async function POST(req: NextRequest) {
       }
 
       // Recalculate score with new decision-maker details
-      const primaryDm = discoveredStaff[0]?.decisionMaker;
+      const primaryDm = discoveredStaff.find((s) => s.decisionMaker)?.decisionMaker;
+      const resolvedEmail = company.email || primaryDm?.email || enrichedEmail || undefined;
+      const resolvedPhone = company.phone_e164 || enrichedPhone || primaryDm?.phone || undefined;
       const { score, reasons } = calculateLeadScore({
         name: company.name,
-        phone: company.phone_e164,
-        email: company.email || primaryDm?.email,
+        phone: resolvedPhone,
+        email: resolvedEmail,
         website: company.website,
         decisionMaker: primaryDm || company.decision_maker,
         signals: company.signals,
@@ -102,15 +119,16 @@ export async function POST(req: NextRequest) {
         `UPDATE leads SET
            decision_maker = CASE WHEN $1::jsonb != '{}'::jsonb THEN $1::jsonb ELSE leads.decision_maker END,
            email = COALESCE(leads.email, $2),
+           phone_e164 = COALESCE(leads.phone_e164, $7),
            custom_fields = leads.custom_fields || $3::jsonb,
            score = GREATEST(leads.score, $4),
-           score_reasons = $5::jsonb,
+           score_reasons = CASE WHEN $4 > leads.score THEN $5::jsonb ELSE leads.score_reasons END,
            updated_at = NOW()
          WHERE id = $6
          RETURNING *`,
         [
           JSON.stringify(primaryDm || {}),
-          primaryDm?.email || null,
+          resolvedEmail || null,
           JSON.stringify({
             last_enriched_at: now,
             enrichment_tool: toolUsed,
@@ -120,6 +138,7 @@ export async function POST(req: NextRequest) {
           score,
           JSON.stringify(reasons),
           company.id,
+          resolvedPhone || null,
         ]
       );
 
@@ -155,6 +174,11 @@ export async function POST(req: NextRequest) {
     // If LinkedIn URL is on file, resolve direct email
     if (person.linkedin_url) {
       toolUsed = "moltsets:linkedin_to_best_email";
+      await chargeBudget(pool, { "moltsets.records": 1 }, {
+        providerId: "moltsets",
+        toolId: "linkedin_to_best_email",
+        metadata: { entityId: person.id, linkedin_url: person.linkedin_url },
+      });
       const liRes = await moltsetsLinkedinToBestEmail(person.linkedin_url);
       if (liRes.candidates[0]?.decisionMaker?.email) {
         resolvedEmail = liRes.candidates[0].decisionMaker.email;
@@ -163,6 +187,11 @@ export async function POST(req: NextRequest) {
 
       // If mobile tool requested or phone missing, resolve mobile
       if (tool === "mobile" || !resolvedPhone) {
+        await chargeBudget(pool, { "moltsets.phone_tokens": 1 }, {
+          providerId: "moltsets",
+          toolId: "linkedin_to_mobile_phone",
+          metadata: { entityId: person.id, linkedin_url: person.linkedin_url },
+        });
         const mobRes = await moltsetsLinkedinToMobilePhone(person.linkedin_url);
         if (mobRes.candidates[0]?.decisionMaker?.phone) {
           resolvedPhone = mobRes.candidates[0].decisionMaker.phone;
@@ -199,6 +228,12 @@ export async function POST(req: NextRequest) {
       message: "Successfully resolved contact channels for this person!",
     });
   } catch (err: any) {
+    if (err instanceof BudgetExceededError) {
+      return NextResponse.json(
+        { error: err.message, code: "budget_exceeded", unit: err.unit, cap: err.cap, remaining: err.remaining },
+        { status: 402 }
+      );
+    }
     console.error("[ENRICH API ERROR]:", err);
     return NextResponse.json({ error: err.message }, { status: 500 });
   }

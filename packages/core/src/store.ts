@@ -150,6 +150,16 @@ export class NeonStore {
           scoreReasons: reasons,
           dedupeKey,
           customFields,
+          npi: candidate.npi?.trim() || null,
+          decisionMaker: hasValidDm
+            ? {
+                name: dmName,
+                title: dmTitle,
+                email: dmEmail,
+                phone: dmPhone ? normalizePhone(dmPhone) ?? dmPhone : null,
+                confidence: dm?.confidence ?? "LOW",
+              }
+            : null,
           hasDm: hasValidDm,
           dmName,
           dmTitle,
@@ -166,6 +176,7 @@ export class NeonStore {
             "name" TEXT, "niche" TEXT, "phone" TEXT, "email" TEXT, "website" TEXT,
             "domain" TEXT, "address" TEXT, "city" TEXT, "state" TEXT, "zip" TEXT,
             "signals" JSONB, "score" INT, "scoreReasons" JSONB, "dedupeKey" TEXT, "customFields" JSONB,
+            "npi" TEXT, "decisionMaker" JSONB,
             "hasDm" BOOLEAN, "dmName" TEXT, "dmTitle" TEXT, "dmEmail" TEXT, "dmPhone" TEXT
           )
         ),
@@ -201,18 +212,31 @@ export class NeonStore {
         upserted_leads AS (
           INSERT INTO leads (
             name, niche, phone_e164, email, website, domain, address, city, state, zip,
-            signals, score, score_reasons, dedupe_key, custom_fields, updated_at
+            signals, score, score_reasons, dedupe_key, custom_fields, npi, decision_maker, updated_at
           )
           SELECT 
             "name", "niche", "phone", "email", "website", "domain", "address", "city", "state", "zip",
-            "signals", "score", "scoreReasons", "dedupeKey", "customFields", NOW()
+            "signals", "score", "scoreReasons", "dedupeKey", "customFields", "npi",
+            COALESCE("decisionMaker", '{}'::jsonb), NOW()
           FROM distinct_leads
           ON CONFLICT (dedupe_key) DO UPDATE SET
             phone_e164 = COALESCE(leads.phone_e164, EXCLUDED.phone_e164),
             email = COALESCE(leads.email, EXCLUDED.email),
             website = COALESCE(leads.website, EXCLUDED.website),
             domain = COALESCE(leads.domain, EXCLUDED.domain),
-            signals = leads.signals || EXCLUDED.signals,
+            npi = COALESCE(leads.npi, EXCLUDED.npi),
+            decision_maker = CASE
+              WHEN COALESCE(leads.decision_maker->>'name', '') = '' THEN COALESCE(EXCLUDED.decision_maker, leads.decision_maker)
+              WHEN EXCLUDED.decision_maker->>'confidence' = 'HIGH' AND COALESCE(leads.decision_maker->>'confidence', 'LOW') <> 'HIGH' THEN EXCLUDED.decision_maker
+              ELSE leads.decision_maker
+            END,
+            signals = COALESCE((
+              SELECT jsonb_agg(deduped.value)
+              FROM (
+                SELECT DISTINCT e.value AS value
+                FROM jsonb_array_elements(leads.signals || EXCLUDED.signals) AS e(value)
+              ) deduped
+            ), '[]'::jsonb),
             custom_fields = leads.custom_fields || EXCLUDED.custom_fields,
             score = GREATEST(leads.score, EXCLUDED.score),
             score_reasons = CASE WHEN EXCLUDED.score > leads.score THEN EXCLUDED.score_reasons ELSE leads.score_reasons END,

@@ -3,6 +3,8 @@ import { getDbPool } from "@/lib/db";
 import { config, isNeonConfigured } from "@/lib/config";
 import { NeonStore } from "@pyro/core";
 import { mapPlaceToCandidate } from "@pyro/source-gmaps";
+import { chargeBudget, BudgetExceededError } from "@/lib/budget";
+import { getToolSpec } from "@/lib/tool-catalog";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -25,7 +27,19 @@ export async function POST(_req: NextRequest, { params }: { params: { id: string
     }
 
     const run = runRes.rows[0];
+    if (!String(run.source_id || "").startsWith("gmaps")) {
+      return NextResponse.json({ error: "This run is not a legacy GMaps run." }, { status: 400 });
+    }
     const input = run.input;
+
+    const toolSpec = getToolSpec("gmaps", "legacy-scrape");
+    if (toolSpec) {
+      await chargeBudget(pool, toolSpec.estimateUnits(input || {}), {
+        providerId: "gmaps",
+        toolId: "legacy-scrape",
+        runId,
+      });
+    }
 
     await pool.query(
       `UPDATE runs SET status = 'running', started_at = NOW(), heartbeat_at = NOW() WHERE id = $1`,
@@ -88,6 +102,18 @@ export async function POST(_req: NextRequest, { params }: { params: { id: string
       status: "succeeded",
     });
   } catch (err: any) {
+    if (err instanceof BudgetExceededError) {
+      await pool
+        .query(`UPDATE runs SET status = 'failed', error = $1, finished_at = NOW() WHERE id = $2`, [
+          err.message,
+          runId,
+        ])
+        .catch(() => {});
+      return NextResponse.json(
+        { error: err.message, code: "budget_exceeded", unit: err.unit, cap: err.cap, remaining: err.remaining },
+        { status: 402 }
+      );
+    }
     console.error("[EXECUTE Error]:", err);
     await pool.query(
       `UPDATE runs SET status = 'failed', error = $1, finished_at = NOW() WHERE id = $2`,

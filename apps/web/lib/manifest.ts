@@ -64,7 +64,13 @@ export const nppesManifest: ProviderManifest = {
           ],
         },
         { name: "postal_code", label: "ZIP Code (Optional)", type: "text", placeholder: "43215", default: "" },
-        { name: "limit", label: "Max Records (Up to 200)", type: "number", default: 20 },
+        {
+          name: "limit",
+          label: "Max Records (Up to 1,200)",
+          type: "number",
+          default: 20,
+          helperText: "NPPES returns at most 200 records per request. Pyro pages through up to 1,200 records per query (the CMS API ceiling); narrow by ZIP code or taxonomy when a query hits that cap.",
+        },
       ],
     },
   ],
@@ -106,6 +112,16 @@ export const apifyManifest: ProviderManifest = {
         { name: "queries", label: "Google Search Queries", type: "text", placeholder: "med spas in Columbus OH", default: "med spas in Columbus OH" },
         { name: "countryCode", label: "Country Code", type: "select", default: "us", options: [{ label: "United States (us)", value: "us" }] },
         { name: "maxPagesPerQuery", label: "Max Pages per Query", type: "number", default: 1 },
+      ],
+    },
+    {
+      id: "google-maps",
+      name: "Google Maps Local Discovery",
+      description: "Finds local practices with website, phone, rating, review count, and address. Best first paid step after NPPES for domain and local-presence resolution.",
+      fields: [
+        { name: "city", label: "City & State", type: "text", placeholder: "Columbus, OH", default: "Columbus, OH" },
+        { name: "keyword", label: "Keyword", type: "text", placeholder: "med spa", default: "med spa" },
+        { name: "maxResults", label: "Max Places", type: "number", default: 20 },
       ],
     },
     {

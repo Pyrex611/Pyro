@@ -25,8 +25,25 @@ export function buildFacebookAdsUrl(query: string, country = "ALL"): string {
   return `https://web.facebook.com/ads/library/?active_status=active&ad_type=all&country=${country}&is_targeted_country=false&media_type=all&q=${encodedQuery}&search_type=keyword_unordered&sort_data[direction]=desc&sort_data[mode]=total_impressions`;
 }
 
+const APIFY_API_BASE = "https://api.apify.com/v2";
+
+function apifyHeaders(extra: Record<string, string> = {}): Record<string, string> {
+  if (!config.apifyToken) {
+    throw new Error("APIFY_TOKEN is missing. Please add it to your environment variables.");
+  }
+  return {
+    Authorization: `Bearer ${config.apifyToken}`,
+    ...extra,
+  };
+}
+
+async function apifyError(res: Response, label: string): Promise<Error> {
+  const errText = await res.text().catch(() => "Unknown Apify error");
+  return new Error(`${label} (HTTP ${res.status}): ${errText.slice(0, 300)}`);
+}
+
 // ============================================================================
-// LOW-LEVEL APIFY REST ENGINE (ASYNC START + SMART POLLING)
+// LOW-LEVEL APIFY REST ENGINE (ASYNC START + POLLING)
 // ============================================================================
 
 export async function startApifyActorRun(actorId: string, input: Record<string, any>): Promise<{
@@ -34,24 +51,20 @@ export async function startApifyActorRun(actorId: string, input: Record<string, 
   defaultDatasetId: string;
   status: string;
 }> {
-  if (!config.apifyToken) {
-    throw new Error("APIFY_TOKEN is missing. Please add it to your environment variables.");
-  }
-
   const normalizedActorId = actorId.replace("/", "~");
-  const url = `https://api.apify.com/v2/acts/${normalizedActorId}/runs?token=${config.apifyToken}`;
+  const url = `${APIFY_API_BASE}/acts/${normalizedActorId}/runs`;
 
   console.log(`[APIFY] Starting actor run: ${normalizedActorId}`);
 
   const res = await fetch(url, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: apifyHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(input),
+    signal: AbortSignal.timeout(15_000),
   });
 
   if (!res.ok) {
-    const errText = await res.text().catch(() => "Unknown Apify error");
-    throw new Error(`Apify [${normalizedActorId}] failed to start (HTTP ${res.status}): ${errText.slice(0, 300)}`);
+    throw await apifyError(res, `Apify [${normalizedActorId}] failed to start`);
   }
 
   const json = await res.json();
@@ -73,17 +86,18 @@ export async function getApifyRunStatus(apifyRunId: string, waitForFinishSecs = 
   status: "READY" | "RUNNING" | "SUCCEEDED" | "FAILED" | "ABORTED" | "TIMED-OUT";
   defaultDatasetId: string;
   exitCode?: number;
+  usageTotalUsd?: number;
 }> {
-  if (!config.apifyToken) {
-    throw new Error("APIFY_TOKEN is missing.");
-  }
+  const wait = Math.min(Math.max(Math.trunc(waitForFinishSecs), 0), 60);
+  const url = new URL(`${APIFY_API_BASE}/actor-runs/${apifyRunId}`);
+  if (wait > 0) url.searchParams.set("waitForFinish", String(wait));
 
-  const waitParam = waitForFinishSecs > 0 ? `&waitForFinish=${waitForFinishSecs}` : "";
-  const url = `https://api.apify.com/v2/actor-runs/${apifyRunId}?token=${config.apifyToken}${waitParam}`;
-
-  const res = await fetch(url);
+  const res = await fetch(url, {
+    headers: apifyHeaders(),
+    signal: AbortSignal.timeout((wait + 10) * 1000),
+  });
   if (!res.ok) {
-    throw new Error(`Failed to check Apify run status (${res.status})`);
+    throw await apifyError(res, "Failed to check Apify run status");
   }
 
   const json = await res.json();
@@ -92,22 +106,41 @@ export async function getApifyRunStatus(apifyRunId: string, waitForFinishSecs = 
     status: data?.status,
     defaultDatasetId: data?.defaultDatasetId,
     exitCode: data?.exitCode,
+    usageTotalUsd: data?.usageTotalUsd,
   };
 }
 
-export async function fetchApifyDatasetItems<T = any>(datasetId: string, limit = 100): Promise<T[]> {
-  if (!config.apifyToken) {
-    throw new Error("APIFY_TOKEN is missing.");
+export async function fetchApifyDatasetItems<T = any>(
+  datasetId: string,
+  maxItems = 10_000
+): Promise<T[]> {
+  const pageSize = 1000;
+  const items: T[] = [];
+  let offset = 0;
+
+  while (items.length < maxItems) {
+    const url = new URL(`${APIFY_API_BASE}/datasets/${datasetId}/items`);
+    url.searchParams.set("clean", "true");
+    url.searchParams.set("limit", String(Math.min(pageSize, maxItems - items.length)));
+    url.searchParams.set("offset", String(offset));
+
+    const res = await fetch(url, {
+      headers: apifyHeaders(),
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (!res.ok) {
+      throw await apifyError(res, "Failed to fetch Apify dataset items");
+    }
+
+    const page = await res.json().catch(() => []);
+    if (!Array.isArray(page) || page.length === 0) break;
+
+    items.push(...(page as T[]));
+    offset += page.length;
+    if (page.length < pageSize) break;
   }
 
-  const url = `https://api.apify.com/v2/datasets/${datasetId}/items?token=${config.apifyToken}&clean=true&limit=${limit}`;
-  const res = await fetch(url);
-
-  if (!res.ok) {
-    throw new Error(`Failed to fetch Apify dataset items (${res.status})`);
-  }
-
-  return (await res.json().catch(() => [])) as T[];
+  return items;
 }
 
 export async function executeApifyActorWithWait<T = any>(
@@ -117,50 +150,138 @@ export async function executeApifyActorWithWait<T = any>(
 ): Promise<{
   apifyRunId: string;
   defaultDatasetId: string;
-  status: string;
+  status: "SUCCEEDED";
   items: T[];
 }> {
   const { apifyRunId, defaultDatasetId } = await startApifyActorRun(actorId, input);
 
   console.log(`[APIFY] Waiting up to ${maxWaitSecs}s for run ${apifyRunId} to conclude...`);
-
   const runInfo = await getApifyRunStatus(apifyRunId, maxWaitSecs);
   console.log(`[APIFY] Run status after wait: ${runInfo.status}`);
 
   if (runInfo.status === "SUCCEEDED") {
     const items = await fetchApifyDatasetItems<T>(defaultDatasetId);
     console.log(`[APIFY] Scrape finished! Retrieved ${items.length} records from dataset.`);
-    return {
-      apifyRunId,
-      defaultDatasetId,
-      status: "SUCCEEDED",
-      items,
-    };
+    return { apifyRunId, defaultDatasetId, status: "SUCCEEDED", items };
   }
 
   if (runInfo.status === "FAILED" || runInfo.status === "ABORTED" || runInfo.status === "TIMED-OUT") {
-    throw new Error(`Apify actor run terminated with status: ${runInfo.status}`);
+    throw new Error(`Apify actor run ${apifyRunId} terminated with status: ${runInfo.status}`);
   }
 
-  return {
-    apifyRunId,
-    defaultDatasetId,
-    status: runInfo.status,
-    items: [],
-  };
+  throw new Error(
+    `Apify actor run ${apifyRunId} did not finish within ${maxWaitSecs}s (status: ${runInfo.status})`
+  );
 }
 
-/**
- * High-Level Synchronous Convenience Caller (Wraps executeApifyActorWithWait)
- */
 export async function callApifyActor<T = any>(
   actorId: string,
   input: Record<string, any>,
   timeoutSecs = 45
 ): Promise<T[]> {
   const outcome = await executeApifyActorWithWait<T>(actorId, input, timeoutSecs);
-  return outcome.items || [];
+  return outcome.items;
 }
+
+async function startApifyToolRun(
+  toolId: string,
+  input: Record<string, any>
+): Promise<{ actorId: string; apifyRunId: string; defaultDatasetId: string; status: string }> {
+  let actorId: string;
+  let actorInput: Record<string, any>;
+
+  if (toolId === "facebook-ads") {
+    actorId = "curious_coder/facebook-ads-library-scraper";
+    const query = String(input.query || "MedSpa in Ohio");
+    actorInput = {
+      urls: [{ url: buildFacebookAdsUrl(query, String(input.country || "ALL")) }],
+      count: Math.min(Number(input.count || 20), 100),
+      "scrapePageAds.period": "",
+      "scrapePageAds.activeStatus": "active",
+      "scrapePageAds.sortBy": "impressions_desc",
+      "scrapePageAds.countryCode": input.country || "ALL",
+    };
+  } else if (toolId === "linkedin-jobs") {
+    actorId = "valig/linkedin-jobs-scraper";
+    actorInput = {
+      keywords: String(input.keywords || "Medical Director"),
+      location: String(input.location || "Columbus, OH"),
+      datePosted: input.datePosted ? String(input.datePosted) : "r604800",
+      limit: Math.min(Number(input.limit || 20), 100),
+    };
+  } else if (toolId === "google-search") {
+    actorId = "apify/google-search-scraper";
+    actorInput = {
+      queries: String(input.queries || "med spas in Columbus OH"),
+      countryCode: input.countryCode ? String(input.countryCode) : "us",
+      languageCode: "en",
+      maxPagesPerQuery: Math.max(Number(input.maxPagesPerQuery || 1), 1),
+      mobileResults: false,
+      includeUnfilteredResults: false,
+    };
+  } else if (toolId === "serp-leads") {
+    actorId = "memo23/google-search-scraper";
+    const queryList = String(input.queries || "med spas near Columbus OH")
+      .split(/\r?\n/)
+      .map((q) => q.trim())
+      .filter(Boolean);
+    const enrichEmails = String(input.enrichEmails) === "true";
+    actorInput = {
+      queries: queryList,
+      countryCode: input.countryCode ? String(input.countryCode) : "US",
+      languageCode: "en",
+      maxPagesPerQuery: Math.max(Number(input.maxPagesPerQuery || 1), 1),
+      appendUdm14: true,
+      enrichEmails,
+      maxEnrichedDomainsPerPage: 3,
+      qualifyByPayment: enrichEmails && String(input.qualifyByPayment) === "true",
+      proxy: { useApifyProxy: true, apifyProxyGroups: ["GOOGLE_SERP"] },
+    };
+  } else if (toolId === "google-maps") {
+    actorId = "compass/crawler-google-places";
+    const searchString = `${String(input.keyword || "med spa")} in ${String(input.city || "Columbus, OH")}`;
+    actorInput = {
+      searchStringsArray: [searchString],
+      maxCrawledPlacesPerSearch: Number(input.maxResults || 20),
+      language: "en",
+      skipClosedPlaces: true,
+    };
+  } else {
+    throw new Error(`Unsupported Apify tool: ${toolId}`);
+  }
+
+  const started = await startApifyActorRun(actorId, actorInput);
+  return { actorId, ...started };
+}
+
+export function mapApifyDatasetItems(
+  toolId: string,
+  items: any[],
+  input: Record<string, any>
+): { rawRecords: RawRecord[]; candidates: LeadCandidate[] } {
+  if (toolId === "facebook-ads") {
+    return mapFacebookAdsItems(items, String(input.query || "ads"));
+  }
+  if (toolId === "linkedin-jobs") {
+    return mapLinkedinJobsItems(items, String(input.keywords || "jobs"));
+  }
+  if (toolId === "google-search") {
+    return mapGoogleSearchItems(items, String(input.queries || "search"));
+  }
+  if (toolId === "serp-leads") {
+    const queryList = String(input.queries || "search")
+      .split(/\r?\n/)
+      .map((q: string) => q.trim())
+      .filter(Boolean);
+    return mapSerpLeadItems(items, queryList);
+  }
+  if (toolId === "google-maps") {
+    return mapGooglePlacesItems(items, String(input.keyword || "places"));
+  }
+  throw new Error(`No Apify dataset mapper registered for tool: ${toolId}`);
+}
+
+export { startApifyToolRun };
 
 // ============================================================================
 // DATASET NORMALIZATION MAPPERS
@@ -419,209 +540,6 @@ export function mapGooglePlacesItems(items: any[], keyword: string) {
   return { rawRecords, candidates };
 }
 
-// ============================================================================
-// EXPORTED RUNNER WRAPPERS
-// ============================================================================
-
-export async function runApifyFacebookAdsScraper(input: {
-  query: string;
-  country?: string;
-  count?: number;
-}): Promise<{ rawRecords: RawRecord[]; candidates: LeadCandidate[] }> {
-  const targetUrl = buildFacebookAdsUrl(input.query, input.country || "ALL");
-  const actorInput = {
-    urls: [{ url: targetUrl }],
-    count: Math.min(Number(input.count || 20), 100),
-    "scrapePageAds.period": "",
-    "scrapePageAds.activeStatus": "active",
-    "scrapePageAds.sortBy": "impressions_desc",
-    "scrapePageAds.countryCode": input.country || "ALL",
-  };
-
-  const outcome = await executeApifyActorWithWait(
-    "curious_coder/facebook-ads-library-scraper",
-    actorInput,
-    40
-  );
-  return mapFacebookAdsItems(outcome.items, input.query);
-}
-
-export async function runApifyLinkedinJobsScraper(input: {
-  keywords: string;
-  location: string;
-  datePosted?: string;
-  limit?: number;
-}): Promise<{ rawRecords: RawRecord[]; candidates: LeadCandidate[] }> {
-  const actorInput = {
-    keywords: input.keywords,
-    location: input.location,
-    datePosted: input.datePosted || "r604800",
-    limit: Math.min(Number(input.limit || 20), 100),
-  };
-
-  const outcome = await executeApifyActorWithWait(
-    "valig/linkedin-jobs-scraper",
-    actorInput,
-    40
-  );
-  return mapLinkedinJobsItems(outcome.items, input.keywords);
-}
-
-export async function runApifyLeadsScraper(input: {
-  personTitle?: string;
-  seniority?: string;
-  companyDomain?: string;
-  country?: string;
-  limit?: number;
-}): Promise<{ rawRecords: RawRecord[]; candidates: LeadCandidate[] }> {
-  const titles = input.personTitle
-    ? input.personTitle.split(",").map((s) => s.trim().toLowerCase())
-    : ["owner", "medical director", "founder"];
-
-  const seniorities = input.seniority
-    ? input.seniority.split(",").map((s) => s.trim().toLowerCase())
-    : ["owner", "c_suite", "vp"];
-
-  const domains = input.companyDomain
-    ? input.companyDomain.split(",").map((s) => s.trim().replace(/^https?:\/\//, "").replace(/\/.*$/, ""))
-    : undefined;
-
-  const actorInput: Record<string, any> = {
-    personTitle: titles,
-    seniority: seniorities,
-    personCountry: [input.country || "United States"],
-    totalResults: Math.min(Number(input.limit || 20), 100),
-    companyMode: false,
-  };
-
-  if (domains && domains.length) {
-    actorInput.companyDomain = domains;
-  }
-
-  const outcome = await executeApifyActorWithWait(
-    "peakydev/leads-scraper-ppe",
-    actorInput,
-    40
-  );
-
-  const rawRecords: RawRecord[] = [];
-  const candidates: LeadCandidate[] = [];
-
-  for (const item of outcome.items) {
-    const raw: RawRecord = {
-      sourceId: "apify:leads-scraper",
-      sourceRef: item.id || item.email || `lead_ppe_${Math.random().toString(36).substring(2, 9)}`,
-      payload: item,
-    };
-
-    const fullName = item.fullName || `${item.firstName || ""} ${item.lastName || ""}`.trim();
-
-    const candidate: LeadCandidate = {
-      name: item.companyName || `${fullName}'s Practice`,
-      niche: item.industry || "Healthcare",
-      website: item.companyDomain ? `https://${item.companyDomain}` : undefined,
-      phone: item.phone || item.mobilePhone || undefined,
-      email: item.email || undefined,
-      city: item.city || undefined,
-      state: item.state || undefined,
-      decisionMaker: {
-        name: fullName || "Identified Decision Maker",
-        title: item.title || "Owner / Executive",
-        email: item.email || undefined,
-        phone: item.mobilePhone || item.phone || undefined,
-        confidence: item.email ? "HIGH" : "MEDIUM",
-      },
-      signals: [
-        ...(item.linkedinUrl ? [{ type: "linkedin_url", value: item.linkedinUrl }] : []),
-        ...(item.seniority ? [{ type: "seniority", value: item.seniority }] : []),
-      ],
-    };
-
-    rawRecords.push(raw);
-    candidates.push(candidate);
-  }
-
-  return { rawRecords, candidates };
-}
-
-export async function runApifyGoogleSearchScraper(input: {
-  queries: string;
-  countryCode?: string;
-  maxPagesPerQuery?: number;
-}): Promise<{ rawRecords: RawRecord[]; candidates: LeadCandidate[] }> {
-  const actorInput = {
-    queries: input.queries,
-    countryCode: input.countryCode || "us",
-    languageCode: "en",
-    maxPagesPerQuery: input.maxPagesPerQuery || 1,
-    mobileResults: false,
-    includeUnfilteredResults: false,
-  };
-
-  const outcome = await executeApifyActorWithWait(
-    "apify/google-search-scraper",
-    actorInput,
-    40
-  );
-  return mapGoogleSearchItems(outcome.items, input.queries);
-}
-
-export async function runApifySerpLeadScraper(input: {
-  queries: string; // one query per line
-  countryCode?: string;
-  maxPagesPerQuery?: number;
-  enrichEmails?: boolean;
-  qualifyByPayment?: boolean;
-}): Promise<{ rawRecords: RawRecord[]; candidates: LeadCandidate[] }> {
-  const queryList = input.queries
-    .split(/\r?\n/)
-    .map((q) => q.trim())
-    .filter(Boolean);
-
-  const actorInput = {
-    queries: queryList,
-    countryCode: input.countryCode || "US",
-    languageCode: "en",
-    maxPagesPerQuery: Math.max(Number(input.maxPagesPerQuery || 1), 1),
-    appendUdm14: true,
-    enrichEmails: Boolean(input.enrichEmails),
-    maxEnrichedDomainsPerPage: 3,
-    qualifyByPayment: Boolean(input.enrichEmails) && Boolean(input.qualifyByPayment),
-    proxy: { useApifyProxy: true, apifyProxyGroups: ["GOOGLE_SERP"] },
-  };
-
-  // Enrichment visits each result's own site, so give it more headroom than a
-  // SERP-only call before falling back to async polling via /sync.
-  const maxWaitSecs = actorInput.enrichEmails ? 55 : 40;
-
-  const outcome = await executeApifyActorWithWait(
-    "memo23/google-search-scraper",
-    actorInput,
-    maxWaitSecs
-  );
-  return mapSerpLeadItems(outcome.items, queryList);
-}
-
-export async function runApifyGmapsActor(input: {
-  city: string;
-  keyword: string;
-  maxResults?: number;
-}): Promise<{ rawRecords: RawRecord[]; candidates: LeadCandidate[] }> {
-  const searchString = `${input.keyword} in ${input.city}`;
-  const actorInput = {
-    searchStringsArray: [searchString],
-    maxCrawledPlacesPerSearch: input.maxResults || 20,
-    language: "en",
-    skipClosedPlaces: true,
-  };
-
-  const outcome = await executeApifyActorWithWait(
-    "compass/crawler-google-places",
-    actorInput,
-    40
-  );
-  return mapGooglePlacesItems(outcome.items, input.keyword);
-}
 
 export async function runApifyWebsiteContentCrawler(input: {
   url: string;
@@ -634,7 +552,7 @@ export async function runApifyWebsiteContentCrawler(input: {
     crawlerType: "cheerio",
   };
 
-  const items = await callApifyActor<any>("apify/website-content-crawler", actorInput, 45).catch(() => []);
+  const items = await callApifyActor<any>("apify/website-content-crawler", actorInput, 45);
 
   const rawRecords: RawRecord[] = [];
   const candidates: LeadCandidate[] = [];
@@ -678,12 +596,6 @@ export async function runApifyWebsiteContentCrawler(input: {
       website: item.url || input.url,
       email: primaryEmail,
       phone: primaryPhone,
-      decisionMaker: primaryEmail ? {
-        name: "Clinic Contact",
-        title: "Medical Staff",
-        email: primaryEmail,
-        confidence: "MEDIUM",
-      } : undefined,
       signals: [
         { type: "crawled_emails", value: uniqueEmails },
         ...(phoneMatches.length > 0 ? [{ type: "crawled_phones", value: phoneMatches.slice(0, 3) }] : []),

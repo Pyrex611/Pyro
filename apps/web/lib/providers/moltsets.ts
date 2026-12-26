@@ -57,6 +57,7 @@ export interface MoltsetsResponse<T = any> {
   metadata?: {
     tokens_used?: number;
     tokens_remaining?: number;
+    retry_after?: number;
     fair_use?: {
       records_remaining_5h?: number;
       records_reset_5h?: string;
@@ -72,6 +73,50 @@ export interface MoltsetsResponse<T = any> {
   };
 }
 
+export class MoltsetsApiError extends Error {
+  constructor(
+    public code: string,
+    public status: number,
+    public retryAfter?: number,
+    message?: string
+  ) {
+    super(message ?? describeMoltsetsError(code, "Unknown MoltSets error", retryAfter));
+    this.name = "MoltsetsApiError";
+  }
+}
+
+export function describeMoltsetsError(code: string, message: string, retryAfter?: number): string {
+  const wait = retryAfter && retryAfter > 0 ? ` Retry after ${Math.ceil(retryAfter)}s.` : "";
+  switch (code) {
+    case "insufficient_tokens":
+      return "MoltSets token balance exhausted. Please top up at app.moltsets.com.";
+    case "insufficient_phone_tokens":
+      return "MoltSets phone token balance exhausted. Buy phone tokens or skip mobile resolution.";
+    case "fair_use_limit_exceeded":
+      return `MoltSets fair-use record limit reached for this window.${wait}`;
+    case "fair_use_requests_exceeded":
+      return `MoltSets request limit reached for this window.${wait}`;
+    case "rate_limited":
+      return `MoltSets rate limit active for this key.${wait || " Wait before retrying."}`;
+    case "search_concurrency_exceeded":
+    case "concurrency_exceeded":
+      return `MoltSets concurrency limit reached.${wait || " Wait and lower parallelism."}`;
+    case "plan_restricted":
+      return "MoltSets account plan does not allow this request yet.";
+    case "unauthorized":
+      return "MoltSets API key is invalid or revoked.";
+    default:
+      return `MoltSets [${code}]: ${message}${wait}`;
+  }
+}
+
+function retryDelaySeconds(res: Response, json: unknown): number | undefined {
+  const header = Number(res.headers.get("retry-after"));
+  const body = Number((json as any)?.metadata?.retry_after);
+  const value = Number.isFinite(header) && header > 0 ? header : Number.isFinite(body) && body > 0 ? body : undefined;
+  return value;
+}
+
 async function callMoltsetsTool<T = any>(
   toolName: string,
   payload: Record<string, any> = {},
@@ -82,15 +127,24 @@ async function callMoltsetsTool<T = any>(
   }
 
   const url = `${MOLTSETS_BASE_URL}/${toolName}`;
-  const res = await fetch(url, {
-    method: "POST",
-    headers: {
-      "Authorization": `Bearer ${config.moltsetsApiKey}`,
-      "Content-Type": "application/json",
-      "User-Agent": USER_AGENT,
-    },
-    body: JSON.stringify(payload),
-  });
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Authorization": `Bearer ${config.moltsetsApiKey}`,
+        "Content-Type": "application/json",
+        "User-Agent": USER_AGENT,
+      },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(30_000),
+    });
+  } catch (err: any) {
+    if (err?.name === "TimeoutError" || err?.name === "AbortError") {
+      throw new Error(`MoltSets ${toolName} request timed out after 30s.`);
+    }
+    throw err;
+  }
 
   const json: MoltsetsResponse<T> = await res.json().catch(() => ({
     results: {} as T,
@@ -101,24 +155,23 @@ async function callMoltsetsTool<T = any>(
   if (!res.ok || json.error) {
     const errCode = json.error?.code || `http_${res.status}`;
     const errMsg = json.error?.message || "Unknown MoltSets error";
+    const retryAfter = res.status === 429 ? retryDelaySeconds(res, json) : undefined;
 
-    if (errCode === "search_concurrency_exceeded" && retryOnConcurrency) {
-      console.warn("[MOLTSETS] Search concurrency exceeded. Retrying after 1.2s...");
-      await new Promise((r) => setTimeout(r, 1200));
+    const retryableConcurrency =
+      errCode === "search_concurrency_exceeded" || errCode === "concurrency_exceeded";
+    if (retryableConcurrency && retryOnConcurrency) {
+      const waitMs = Math.min(Math.max((retryAfter ?? 1) * 1000, 250), 5000);
+      console.warn(`[MOLTSETS] Concurrency limit hit. Retrying ${toolName} after ${waitMs}ms...`);
+      await new Promise((r) => setTimeout(r, waitMs));
       return callMoltsetsTool<T>(toolName, payload, false);
     }
 
-    if (errCode === "insufficient_tokens") {
-      throw new Error("MoltSets token balance exhausted. Please top up at app.moltsets.com.");
-    }
-    if (errCode === "fair_use_limit_exceeded") {
-      throw new Error("MoltSets Fair Use record limit reached for this window.");
-    }
-    if (errCode === "unauthorized") {
-      throw new Error("MoltSets API key is invalid or revoked.");
-    }
-
-    throw new Error(`MoltSets [${errCode}]: ${errMsg}`);
+    throw new MoltsetsApiError(
+      errCode,
+      res.status,
+      retryAfter,
+      describeMoltsetsError(errCode, errMsg, retryAfter)
+    );
   }
 
   return json;
@@ -384,41 +437,6 @@ export async function moltsetsLinkedinToBestEmail(linkedinUrl: string) {
       { type: "best_email", value: r.email },
       ...(r.risk_score ? [{ type: "email_risk_score", value: r.risk_score }] : []),
       ...(r.type ? [{ type: "email_type", value: r.type }] : []),
-    ],
-  };
-
-  return { rawRecords: [raw], candidates: [candidate], metadata: response.metadata };
-}
-
-export async function moltsetsLinkedinToPersonalEmail(linkedinUrl: string) {
-  const normalizedUrl = linkedinUrl.startsWith("http") ? linkedinUrl : `https://${linkedinUrl}`;
-  const response = await callMoltsetsTool<any>("linkedin_to_personal_email_usa", { linkedin_url: normalizedUrl });
-
-  if (response.status === "not_found" || !response.results?.email) {
-    return { rawRecords: [], candidates: [], metadata: response.metadata };
-  }
-
-  const r = response.results;
-  const isDeliverable = r.risk_score === "A" || r.risk_score === "B";
-
-  const raw: RawRecord = {
-    sourceId: "moltsets",
-    sourceRef: `li_pers_${Buffer.from(normalizedUrl).toString("base64").substring(0, 16)}`,
-    payload: { linkedin_url: normalizedUrl, ...r },
-  };
-
-  const candidate: LeadCandidate = {
-    name: "Enriched US Professional",
-    niche: "Enrichment",
-    email: isDeliverable ? r.email : undefined,
-    decisionMaker: {
-      email: isDeliverable ? r.email : undefined,
-      confidence: isDeliverable ? "HIGH" : "MEDIUM",
-    },
-    signals: [
-      { type: "linkedin_url", value: normalizedUrl },
-      { type: "personal_email_usa", value: r.email },
-      ...(r.risk_score ? [{ type: "email_risk_score", value: r.risk_score }] : []),
     ],
   };
 

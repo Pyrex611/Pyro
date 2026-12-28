@@ -172,7 +172,7 @@ export default function WorkflowsPage() {
                       <span className={`text-[13px] font-semibold ${active ? "text-brand" : "text-ink"}`}>
                         {workflow.name}
                       </span>
-                      <span className="badge badge-neutral">{workflow.category}</span>
+                      <span className="badge badge-plum">{workflow.category}</span>
                     </div>
                     <p className="mt-1.5 text-[11px] leading-4 text-ink-secondary">{workflow.shortDescription}</p>
                     <div className="mt-2 flex items-center gap-1 text-[11px] text-ink-muted">
@@ -192,7 +192,7 @@ export default function WorkflowsPage() {
               <div>
                 <div className="flex flex-wrap items-center gap-2">
                   <h2 className="text-[17px] font-semibold tracking-tight text-ink">{selected.name}</h2>
-                  <span className="badge badge-success">{selected.category}</span>
+                  <span className="badge badge-plum">{selected.category}</span>
                 </div>
                 <p className="mt-1.5 text-sm leading-6 text-ink-secondary">{selected.description}</p>
               </div>
@@ -202,7 +202,7 @@ export default function WorkflowsPage() {
                 <ol className="space-y-3">
                   {selected.steps.map((step, index) => (
                     <li key={step.key} className="flex items-start gap-3">
-                      <span className="mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-[var(--border)] bg-surface text-[11px] font-semibold text-ink-secondary">
+                      <span className="mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-plum-border bg-plum-subtle text-[11px] font-semibold text-plum">
                         {index + 1}
                       </span>
                       <div className="min-w-0">

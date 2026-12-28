@@ -198,7 +198,7 @@ export default async function SettingsPage() {
 
       <section className="card space-y-3">
         <div className="flex items-center gap-2">
-          <Icon.shield size={16} className="text-brand" />
+          <Icon.shield size={16} className="text-plum" />
           <h2 className="section-title">Budget caps</h2>
         </div>
         {capsError ? (

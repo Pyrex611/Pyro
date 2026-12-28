@@ -54,12 +54,14 @@ export function StatCard({
   value: ReactNode;
   hint?: string;
   icon?: ReactNode;
-  tone?: "default" | "accent" | "warn" | "danger";
+  tone?: "default" | "accent" | "plum" | "warn" | "danger";
 }) {
   const iconWrap =
     tone === "accent"
       ? "bg-brand-subtle text-brand"
-      : tone === "warn"
+      : tone === "plum"
+        ? "bg-plum-subtle text-plum"
+        : tone === "warn"
         ? "bg-[var(--warn-bg)] text-[var(--warn)]"
         : tone === "danger"
           ? "bg-[var(--danger-bg)] text-[var(--danger)]"
@@ -139,7 +141,7 @@ export function ProgressBar({ value, total }: { value: number; total: number }) 
   return (
     <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-3)]" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
       <div
-        className="h-full rounded-full bg-brand transition-[width] duration-500 ease-out"
+        className="progress-gradient h-full rounded-full transition-[width] duration-500 ease-out"
         style={{ width: `${pct}%` }}
       />
     </div>

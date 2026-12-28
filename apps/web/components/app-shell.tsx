@@ -31,7 +31,7 @@ function isActive(pathname: string | null, href: string): boolean {
 function Brand({ compact = false }: { compact?: boolean }) {
   return (
     <Link href="/overview" className="flex items-center gap-2.5 rounded-lg focus-visible:outline-none">
-      <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] bg-brand text-white shadow-[var(--shadow-xs)]">
+      <span className="brand-mark inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] text-white">
         <Icon.bolt size={17} />
       </span>
       <span className="min-w-0">

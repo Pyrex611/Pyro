@@ -157,6 +157,7 @@ export default async function OverviewPage() {
           value={formatNumber(activeRuns + activeWorkflows)}
           hint={`${activeRuns} source run(s) · ${activeWorkflows} workflow(s)`}
           icon={<Icon.activity size={17} />}
+          tone="plum"
         />
         <StatCard
           label="Apify spend"
@@ -212,7 +213,7 @@ export default async function OverviewPage() {
 
         <section className="card space-y-3">
           <div className="flex items-center gap-2">
-            <Icon.workflow size={16} className="text-brand" />
+            <Icon.workflow size={16} className="text-plum" />
             <h2 className="section-title">Workflow activity</h2>
           </div>
           {recentWorkflows.length === 0 ? (
@@ -277,7 +278,7 @@ export default async function OverviewPage() {
         <section className="card space-y-3">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <Icon.target size={16} className="text-brand" />
+              <Icon.target size={16} className="text-plum" />
               <h2 className="section-title">Outcome feedback</h2>
             </div>
             <Link href="/leads" className="text-xs font-medium text-brand hover:underline">
@@ -297,7 +298,7 @@ export default async function OverviewPage() {
                 </div>
                 <div className="rounded-xl border border-[var(--border)] p-3">
                   <div className="eyebrow">Won</div>
-                  <div className="mt-1 text-xl font-semibold text-brand">{outcomeSummary.won}</div>
+                  <div className="mt-1 text-xl font-semibold text-plum">{outcomeSummary.won}</div>
                 </div>
               </div>
               <div className="text-[11px] text-ink-muted">

@@ -95,10 +95,13 @@ export default function LeadsPage() {
       if (search.trim()) params.set("search", search.trim());
 
       const res = await fetch(`/api/leads?${params.toString()}`);
+      if (!res.ok) throw new Error(`Failed to load leads (${res.status})`);
       const data = await res.json();
       setItems(data.items ?? []);
       setTotal(data.pagination?.total ?? 0);
       setTotalPages(data.pagination?.totalPages ?? 1);
+    } catch (err: any) {
+      setActionMessage({ tone: "danger", text: err?.message || "Failed to load leads" });
     } finally {
       setLoading(false);
     }

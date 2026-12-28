@@ -14,6 +14,7 @@ export default function RunsPage() {
   const [openKebabId, setOpenKebabId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     loadRuns();
@@ -21,10 +22,14 @@ export default function RunsPage() {
 
   async function loadRuns() {
     setLoading(true);
+    setError(null);
     try {
       const res = await fetch("/api/runs");
+      if (!res.ok) throw new Error(`Failed to load runs (${res.status})`);
       const data = await res.json();
       setRuns(data.runs || []);
+    } catch (err: any) {
+      setError(err?.message || "Failed to load runs");
     } finally {
       setLoading(false);
     }
@@ -55,6 +60,13 @@ export default function RunsPage() {
           </button>
         }
       />
+
+      {error && (
+        <div className="notice notice-danger">
+          <Icon.alert size={16} className="mt-0.5 shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
 
       <div className="card overflow-hidden p-0" onClick={() => setOpenKebabId(null)}>
         <div className="table-wrap">

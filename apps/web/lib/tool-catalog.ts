@@ -74,6 +74,11 @@ const TOOL_SPECS: ToolSpec[] = [
     toolId: "batch_domains",
     estimateUnits: (input) => ({ "moltsets.records": clampInt(input.limit, 25, 1, 100) }),
   },
+  {
+    providerId: "moltsets",
+    toolId: "linkedin_to_mobile_phone",
+    estimateUnits: () => ({ "moltsets.phone_tokens": 1 }),
+  },
   ...[
     "linkedin_to_best_email",
     "linkedin_to_business_email",

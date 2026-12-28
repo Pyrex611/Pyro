@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  apifyToolRunLimits,
   encodeApifyWebhooks,
   mapApifyDatasetItems,
   mapWebsiteCrawlerItems,
@@ -42,5 +43,22 @@ describe("Apify workflow hooks and mappings", () => {
     );
     expect(mapped.candidates[0]?.email).toBe("contact@glow.glowclinic.com");
     expect(() => mapApifyDatasetItems("unknown-tool", [], {})).toThrow(/No Apify dataset mapper/);
+  });
+});
+
+describe("Apify guard rails", () => {
+  it("clamps actor run ceilings per tool", () => {
+    expect(apifyToolRunLimits("google-maps", { maxResults: 900 }).maxItems).toBe(500);
+    expect(apifyToolRunLimits("website-crawler", { maxCrawlPages: 100 }).maxItems).toBe(20);
+    expect(apifyToolRunLimits("serp-leads", { queries: "a\nb", maxPagesPerQuery: 2 }).maxItems).toBe(40);
+    expect(apifyToolRunLimits("facebook-ads", {}).maxItems).toBe(20);
+  });
+
+  it("keeps raw source refs deterministic across re-parses", () => {
+    const item = { title: "Glow Aesthetics", address: "1 Main St", phone: "6145550101" };
+    const first = mapApifyDatasetItems("google-maps", [item], { keyword: "med spa" });
+    const second = mapApifyDatasetItems("google-maps", [item], { keyword: "med spa" });
+    expect(first.rawRecords[0]?.sourceRef).toBe(second.rawRecords[0]?.sourceRef);
+    expect(first.rawRecords[0]?.sourceRef).toMatch(/^apify_g_/);
   });
 });

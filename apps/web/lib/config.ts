@@ -7,6 +7,10 @@ export const config = {
   ).trim(),
   gmapsServiceToken: (process.env.GMAPS_SERVICE_TOKEN ?? "").trim(),
   webhookSecret: (process.env.PYRO_WEBHOOK_SECRET ?? "").trim(),
+  apifyMaxChargeUsd: (() => {
+    const n = Number.parseFloat((process.env.APIFY_MAX_CHARGE_USD_PER_RUN ?? "").trim());
+    return Number.isFinite(n) && n > 0 ? n : undefined;
+  })(),
   publicUrl: (
     process.env.PYRO_PUBLIC_URL ||
     (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "")

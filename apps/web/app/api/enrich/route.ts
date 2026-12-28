@@ -31,7 +31,7 @@ export async function POST(req: NextRequest) {
     // =======================================================================
     if (entityType === "company") {
       const companyRes = await pool.query(
-        `SELECT id, name, domain, website, phone_e164, email, city, state, signals, custom_fields, score FROM leads WHERE id = $1`,
+        `SELECT id, name, domain, website, phone_e164, email, city, state, signals, custom_fields, decision_maker, score FROM leads WHERE id = $1`,
         [entityId]
       );
 
@@ -41,6 +41,13 @@ export async function POST(req: NextRequest) {
 
       const company = companyRes.rows[0];
       const domain = company.domain || (company.website ? company.website.replace(/^https?:\/\//, "").replace(/\/.*$/, "") : null);
+
+      if (!domain && !company.website) {
+        return NextResponse.json(
+          { error: "This practice has no website or domain yet. Discover one first (e.g. via NPPES/Google Maps) before enriching." },
+          { status: 422 }
+        );
+      }
 
       let discoveredStaff: any[] = [];
       let toolUsed = "moltsets:search_people";
@@ -79,30 +86,54 @@ export async function POST(req: NextRequest) {
         enrichedPhone = crawlerRes.candidates.find((c) => c.phone)?.phone;
       }
 
-      // Attach newly discovered staff to personnel table
+      // Attach newly discovered staff to personnel table (real, named people only; company-scoped keys)
       let attachedCount = 0;
+      const signalValue = (signals: any[] | undefined, type: string): string | null => {
+        const value = signals?.find((s) => s?.type === type)?.value;
+        return typeof value === "string" && value.trim() ? value.trim() : null;
+      };
+      const placeholderPerson = /^(clinic contact|medical staff|unknown|decision maker|staff|contact|n\/a)$/i;
+      const isRealPersonName = (name: string | undefined) => {
+        const trimmed = (name || "").trim();
+        if (trimmed.length < 3 || placeholderPerson.test(trimmed)) return false;
+        return trimmed.toLowerCase().replace(/[^a-z0-9]/g, "") !== String(company.name || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+      };
+
       for (const staff of discoveredStaff) {
         const dm = staff.decisionMaker;
-        if (dm && dm.name && dm.name.length >= 3) {
-          const dedupeKey = dm.email
-            ? `em:${dm.email.toLowerCase().trim()}`
-            : `pn:${company.id}:${dm.name.toLowerCase().replace(/[^a-z0-9]/g, "")}`;
+        if (!dm || !isRealPersonName(dm.name)) continue;
+        const dedupeKey = dm.email
+          ? `em:${company.id}:${dm.email.toLowerCase().trim()}`
+          : `pn:${company.id}:${dm.name.toLowerCase().replace(/[^a-z0-9]/g, "")}`;
+        const riskScore = signalValue(staff.signals, "email_risk_score")?.toUpperCase() || null;
 
-          await pool.query(
-            `INSERT INTO personnel (company_id, full_name, title, direct_email, direct_phone, is_primary_decision_maker, dedupe_key)
-             VALUES ($1, $2, $3, $4, $5, TRUE, $6)
-             ON CONFLICT (dedupe_key) DO UPDATE SET
-               direct_email = COALESCE(personnel.direct_email, EXCLUDED.direct_email),
-               direct_phone = COALESCE(personnel.direct_phone, EXCLUDED.direct_phone),
-               updated_at = NOW()`,
-            [company.id, dm.name, dm.title || "Decision Maker", dm.email || null, dm.phone || null, dedupeKey]
-          );
-          attachedCount++;
-        }
+        await pool.query(
+          `INSERT INTO personnel (company_id, full_name, title, direct_email, direct_phone, linkedin_url, seniority, email_risk_score, is_primary_decision_maker, dedupe_key)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, TRUE, $9)
+           ON CONFLICT (dedupe_key) DO UPDATE SET
+             direct_email = COALESCE(personnel.direct_email, EXCLUDED.direct_email),
+             direct_phone = COALESCE(personnel.direct_phone, EXCLUDED.direct_phone),
+             linkedin_url = COALESCE(personnel.linkedin_url, EXCLUDED.linkedin_url),
+             seniority = COALESCE(personnel.seniority, EXCLUDED.seniority),
+             email_risk_score = COALESCE(personnel.email_risk_score, EXCLUDED.email_risk_score),
+             updated_at = NOW()`,
+          [
+            company.id,
+            dm.name.trim(),
+            dm.title || "Decision Maker",
+            dm.email || null,
+            dm.phone || null,
+            signalValue(staff.signals, "linkedin_url"),
+            signalValue(staff.signals, "seniority"),
+            riskScore,
+            dedupeKey,
+          ]
+        );
+        attachedCount++;
       }
 
       // Recalculate score with new decision-maker details
-      const primaryDm = discoveredStaff.find((s) => s.decisionMaker)?.decisionMaker;
+      const primaryDm = discoveredStaff.find((s) => isRealPersonName(s.decisionMaker?.name))?.decisionMaker;
       const resolvedEmail = company.email || primaryDm?.email || enrichedEmail || undefined;
       const resolvedPhone = company.phone_e164 || enrichedPhone || primaryDm?.phone || undefined;
       const { score, reasons } = calculateLeadScore({

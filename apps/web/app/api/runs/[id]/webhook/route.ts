@@ -3,6 +3,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { getDbPool } from "@/lib/db";
 import { config } from "@/lib/config";
 import { NeonStore } from "@pyro/core";
+import { stableRef } from "@pyro/core/normalize";
 import { mapPlaceToCandidate } from "@pyro/source-gmaps";
 
 export const runtime = "nodejs";
@@ -56,7 +57,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     const candidates = results.map((place: any) => {
       const raw = {
         sourceId: "gmaps",
-        sourceRef: place.place_id ?? `g_${Math.random()}`,
+        sourceRef: String(place.place_id ?? stableRef("g", `${place.name || ""}|${place.formatted_address || ""}|${place.formatted_phone_number || ""}`)),
         payload: { ...place, searchKeyword: keyword },
       };
       const candidate = mapPlaceToCandidate(raw, keyword);

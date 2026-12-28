@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getDbPool } from "@/lib/db";
 import { config, isNeonConfigured } from "@/lib/config";
 import { NeonStore } from "@pyro/core";
+import { stableRef } from "@pyro/core/normalize";
 import { mapPlaceToCandidate } from "@pyro/source-gmaps";
 import { chargeBudget, BudgetExceededError } from "@/lib/budget";
 import { getToolSpec } from "@/lib/tool-catalog";
@@ -76,7 +77,7 @@ export async function POST(_req: NextRequest, { params }: { params: { id: string
     const candidates = rawResults.map((place: any) => {
       const raw = {
         sourceId: "gmaps",
-        sourceRef: place.place_id || `cr_${Math.random().toString(36).substring(2, 9)}`,
+        sourceRef: String(place.place_id || stableRef("cr", `${place.name || ""}|${place.formatted_address || ""}|${place.formatted_phone_number || ""}`)),
         payload: { ...place, searchKeyword: input?.keyword || "healthcare" },
       };
       const candidate = mapPlaceToCandidate(raw, input?.keyword || "healthcare");

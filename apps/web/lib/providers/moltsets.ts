@@ -1,4 +1,5 @@
 import { config } from "@/lib/config";
+import { stableRef } from "@pyro/core/normalize";
 import type { LeadCandidate, RawRecord } from "@pyro/core";
 
 const MOLTSETS_BASE_URL = "https://api.moltsets.com/api/v1/tools";
@@ -117,64 +118,114 @@ function retryDelaySeconds(res: Response, json: unknown): number | undefined {
   return value;
 }
 
-async function callMoltsetsTool<T = any>(
+export const MAX_MOLTSETS_ATTEMPTS = 4;
+
+export function isRetryableMoltsetsError(status: number, code: string): boolean {
+  if (
+    ["insufficient_tokens", "insufficient_phone_tokens", "fair_use_limit_exceeded", "plan_restricted", "unauthorized", "invalid_json"].includes(code)
+  ) {
+    return false;
+  }
+  if (["search_concurrency_exceeded", "concurrency_exceeded", "rate_limited", "fair_use_requests_exceeded"].includes(code)) {
+    return true;
+  }
+  return status === 429 || status >= 500;
+}
+
+export function computeMoltSetsRetryDelayMs(retryAfterSecs: number | undefined, attempt: number): number {
+  const hasHint = Boolean(retryAfterSecs && retryAfterSecs > 0);
+  const base = hasHint ? retryAfterSecs! * 1000 : 500 * 2 ** attempt;
+  const jitter = hasHint ? 0 : Math.floor(Math.random() * 100);
+  return Math.min(Math.max(base + jitter, 250), 30_000);
+}
+
+function getMoltsetsMaxConcurrency(): number {
+  const raw = Number(process.env.MOLTSETS_MAX_CONCURRENCY);
+  if (!Number.isFinite(raw) || raw < 1) return 3;
+  return Math.min(Math.trunc(raw), 10);
+}
+
+let moltsetsActive = 0;
+const moltsetsWaiters: Array<() => void> = [];
+
+async function withMoltsetsSlot<T>(fn: () => Promise<T>): Promise<T> {
+  while (moltsetsActive >= getMoltsetsMaxConcurrency()) {
+    await new Promise<void>((resolve) => moltsetsWaiters.push(resolve));
+  }
+  moltsetsActive++;
+  try {
+    return await fn();
+  } finally {
+    moltsetsActive--;
+    const next = moltsetsWaiters.shift();
+    if (next) next();
+  }
+}
+
+export async function callMoltsetsTool<T = any>(
   toolName: string,
-  payload: Record<string, any> = {},
-  retryOnConcurrency = true
+  payload: Record<string, any> = {}
 ): Promise<MoltsetsResponse<T>> {
   if (!config.moltsetsApiKey) {
     throw new Error("MOLTSETS_API_KEY is missing. Please add it to your environment variables.");
   }
 
   const url = `${MOLTSETS_BASE_URL}/${toolName}`;
-  let res: Response;
-  try {
-    res = await fetch(url, {
-      method: "POST",
-      headers: {
-        "Authorization": `Bearer ${config.moltsetsApiKey}`,
-        "Content-Type": "application/json",
-        "User-Agent": USER_AGENT,
-      },
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(30_000),
-    });
-  } catch (err: any) {
-    if (err?.name === "TimeoutError" || err?.name === "AbortError") {
-      throw new Error(`MoltSets ${toolName} request timed out after 30s.`);
+  let lastError: Error | undefined;
+
+  for (let attempt = 0; attempt < MAX_MOLTSETS_ATTEMPTS; attempt++) {
+    let res: Response;
+    try {
+      res = await withMoltsetsSlot(() =>
+        fetch(url, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${config.moltsetsApiKey}`,
+            "Content-Type": "application/json",
+            "User-Agent": USER_AGENT,
+          },
+          body: JSON.stringify(payload),
+          signal: AbortSignal.timeout(30_000),
+        })
+      );
+    } catch (err: any) {
+      if (err?.name === "TimeoutError" || err?.name === "AbortError") {
+        throw new Error(`MoltSets ${toolName} request timed out after 30s.`);
+      }
+      throw err;
     }
-    throw err;
-  }
 
-  const json: MoltsetsResponse<T> = await res.json().catch(() => ({
-    results: {} as T,
-    status: "not_found",
-    error: { code: "invalid_json", message: `HTTP ${res.status}: Failed to parse JSON response` },
-  }));
+    const json: MoltsetsResponse<T> = await res.json().catch(() => ({
+      results: {} as T,
+      status: "not_found",
+      error: { code: "invalid_json", message: `HTTP ${res.status}: Failed to parse JSON response` },
+    }));
 
-  if (!res.ok || json.error) {
+    if (res.ok && !json.error) return json;
+
     const errCode = json.error?.code || `http_${res.status}`;
     const errMsg = json.error?.message || "Unknown MoltSets error";
-    const retryAfter = res.status === 429 ? retryDelaySeconds(res, json) : undefined;
-
-    const retryableConcurrency =
-      errCode === "search_concurrency_exceeded" || errCode === "concurrency_exceeded";
-    if (retryableConcurrency && retryOnConcurrency) {
-      const waitMs = Math.min(Math.max((retryAfter ?? 1) * 1000, 250), 5000);
-      console.warn(`[MOLTSETS] Concurrency limit hit. Retrying ${toolName} after ${waitMs}ms...`);
-      await new Promise((r) => setTimeout(r, waitMs));
-      return callMoltsetsTool<T>(toolName, payload, false);
-    }
-
-    throw new MoltsetsApiError(
+    const retryAfter = retryDelaySeconds(res, json);
+    const error = new MoltsetsApiError(
       errCode,
       res.status,
       retryAfter,
       describeMoltsetsError(errCode, errMsg, retryAfter)
     );
+    lastError = error;
+
+    if (attempt < MAX_MOLTSETS_ATTEMPTS - 1 && isRetryableMoltsetsError(res.status, errCode)) {
+      const waitMs = computeMoltSetsRetryDelayMs(retryAfter, attempt);
+      console.warn(
+        `[MOLTSETS] ${toolName} ${errCode} (attempt ${attempt + 1}/${MAX_MOLTSETS_ATTEMPTS}); retrying in ${waitMs}ms.`
+      );
+      await new Promise((r) => setTimeout(r, waitMs));
+      continue;
+    }
+    throw error;
   }
 
-  return json;
+  throw lastError ?? new Error(`MoltSets ${toolName} failed.`);
 }
 
 function toCleanArray(val: unknown): string[] | undefined {
@@ -292,7 +343,7 @@ export async function searchMoltsetsPeople(input: MoltsetsPeopleInput): Promise<
 
       const raw: RawRecord = {
         sourceId: "moltsets",
-        sourceRef: p._id || p.linkedin_url || `ms_p_${Math.random().toString(36).substring(2, 9)}`,
+        sourceRef: String(p._id || p.linkedin_url || stableRef("ms_p", JSON.stringify(p).slice(0, 1000))),
         payload: p,
       };
 
@@ -381,7 +432,7 @@ export async function searchMoltsetsCompanies(input: {
   for (const c of companies) {
     const raw: RawRecord = {
       sourceId: "moltsets",
-      sourceRef: c._id || c.domain || `ms_c_${Math.random().toString(36).substring(2, 9)}`,
+      sourceRef: String(c._id || c.domain || stableRef("ms_c", JSON.stringify(c).slice(0, 1000))),
       payload: c,
     };
 

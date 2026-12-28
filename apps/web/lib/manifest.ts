@@ -263,6 +263,14 @@ export const moltsetsManifest: ProviderManifest = {
       ],
     },
     {
+      id: "linkedin_to_mobile_phone",
+      name: "LinkedIn to Mobile Phone",
+      description: "Resolves a carrier-verified mobile phone number for a LinkedIn profile. Uses phone tokens (separate from record tokens).",
+      fields: [
+        { name: "linkedin_url", label: "LinkedIn Profile URL", type: "text", placeholder: "https://linkedin.com/in/username", default: "" },
+      ],
+    },
+    {
       id: "linkedin_to_best_personal_email_usa",
       name: "LinkedIn to Best Personal Email (US-only)",
       description: "Highest-confidence personal email (Gmail/iCloud etc.) for a LinkedIn profile - the best choice for a contact who may have left their employer.",

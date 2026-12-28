@@ -11,7 +11,8 @@
     "./scoring": "./src/scoring.ts",
     "./budget": "./src/budget.ts",
     "./types": "./src/types.ts",
-    "./field-discovery": "./src/field-discovery.ts"
+    "./field-discovery": "./src/field-discovery.ts",
+    "./provenance": "./src/provenance.ts"
   },
   "dependencies": {
     "@neondatabase/serverless": "^0.9.5",

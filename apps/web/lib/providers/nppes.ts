@@ -260,7 +260,7 @@ export function mapNppesRecord(
         phone: cleanString(basic.authorized_official_telephone_number)
           ? normalizePhone(cleanString(basic.authorized_official_telephone_number))
           : phone,
-        confidence: "MEDIUM",
+        confidence: "LOW",
       };
     }
   } else if (personName) {
@@ -268,7 +268,7 @@ export function mapNppesRecord(
       name: toTitleCase(personName),
       title: credential ? `${credential.toUpperCase().replace(/\./g, "")} / Healthcare Provider` : specialtyDesc,
       phone,
-      confidence: "MEDIUM",
+      confidence: "LOW",
     };
   }
 
@@ -282,6 +282,7 @@ export function mapNppesRecord(
     ...(basic.enumeration_date ? [{ type: "npi_enumeration_date", value: basic.enumeration_date }] : []),
     ...(basic.last_updated ? [{ type: "npi_last_updated", value: basic.last_updated }] : []),
     ...(taxonomies.length > 1 ? [{ type: "taxonomy_count", value: taxonomies.length }] : []),
+    ...(isOrg ? [{ type: "authorized_official_unverified", value: true }] : [{ type: "individual_npi_seed", value: true }]),
   ];
 
   const raw: RawRecord = {

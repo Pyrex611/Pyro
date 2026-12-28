@@ -1,4 +1,5 @@
 import { config } from "@/lib/config";
+import { stableRef } from "@pyro/core/normalize";
 import type { LeadCandidate, RawRecord } from "@pyro/core";
 
 const SEARCH_DIRECTORY_EXCLUSIONS = new Set([
@@ -56,10 +57,16 @@ async function apifyError(res: Response, label: string): Promise<Error> {
 // LOW-LEVEL APIFY REST ENGINE (ASYNC START + POLLING)
 // ============================================================================
 
+export interface ApifyRunOptions {
+  webhooks?: ApifyWebhookDefinition[];
+  maxItems?: number;
+  maxTotalChargeUsd?: number;
+}
+
 export async function startApifyActorRun(
   actorId: string,
   input: Record<string, any>,
-  options: { webhooks?: ApifyWebhookDefinition[] } = {}
+  options: ApifyRunOptions = {}
 ): Promise<{
   apifyRunId: string;
   defaultDatasetId: string;
@@ -69,6 +76,12 @@ export async function startApifyActorRun(
   const url = new URL(`${APIFY_API_BASE}/acts/${normalizedActorId}/runs`);
   if (options.webhooks?.length) {
     url.searchParams.set("webhooks", encodeApifyWebhooks(options.webhooks));
+  }
+  if (options.maxItems && options.maxItems > 0) {
+    url.searchParams.set("maxItems", String(Math.trunc(options.maxItems)));
+  }
+  if (options.maxTotalChargeUsd && options.maxTotalChargeUsd > 0) {
+    url.searchParams.set("maxTotalChargeUsd", String(options.maxTotalChargeUsd));
   }
 
   console.log(`[APIFY] Starting actor run: ${normalizedActorId}`);
@@ -99,6 +112,33 @@ export async function startApifyActorRun(
   };
 }
 
+async function apifyGetWithRetry(url: URL, label: string, timeoutMs: number): Promise<Response> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const res = await fetch(url, {
+        headers: apifyHeaders(),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (res.ok) return res;
+      if ((res.status === 429 || res.status >= 500) && attempt < 2) {
+        lastError = await apifyError(res, label);
+        await new Promise((r) => setTimeout(r, 300 * 2 ** attempt));
+        continue;
+      }
+      throw await apifyError(res, label);
+    } catch (err) {
+      if (err instanceof Error && !/HTTP \d+/.test(err.message) && attempt < 2) {
+        lastError = err;
+        await new Promise((r) => setTimeout(r, 300 * 2 ** attempt));
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error(label);
+}
+
 export async function getApifyRunStatus(apifyRunId: string, waitForFinishSecs = 0): Promise<{
   status: "READY" | "RUNNING" | "SUCCEEDED" | "FAILED" | "ABORTED" | "TIMED-OUT";
   defaultDatasetId: string;
@@ -109,14 +149,7 @@ export async function getApifyRunStatus(apifyRunId: string, waitForFinishSecs = 
   const url = new URL(`${APIFY_API_BASE}/actor-runs/${apifyRunId}`);
   if (wait > 0) url.searchParams.set("waitForFinish", String(wait));
 
-  const res = await fetch(url, {
-    headers: apifyHeaders(),
-    signal: AbortSignal.timeout((wait + 10) * 1000),
-  });
-  if (!res.ok) {
-    throw await apifyError(res, "Failed to check Apify run status");
-  }
-
+  const res = await apifyGetWithRetry(url, "Failed to check Apify run status", (wait + 10) * 1000);
   const json = await res.json();
   const data = json?.data;
   return {
@@ -138,23 +171,17 @@ export async function fetchApifyDatasetItems<T = any>(
   while (items.length < maxItems) {
     const url = new URL(`${APIFY_API_BASE}/datasets/${datasetId}/items`);
     url.searchParams.set("clean", "true");
-    url.searchParams.set("limit", String(Math.min(pageSize, maxItems - items.length)));
     url.searchParams.set("offset", String(offset));
 
-    const res = await fetch(url, {
-      headers: apifyHeaders(),
-      signal: AbortSignal.timeout(20_000),
-    });
-    if (!res.ok) {
-      throw await apifyError(res, "Failed to fetch Apify dataset items");
-    }
-
+    const requestLimit = Math.min(pageSize, maxItems - items.length);
+    url.searchParams.set("limit", String(requestLimit));
+    const res = await apifyGetWithRetry(url, "Failed to fetch Apify dataset items", 20_000);
     const page = await res.json().catch(() => []);
     if (!Array.isArray(page) || page.length === 0) break;
 
     items.push(...(page as T[]));
     offset += page.length;
-    if (page.length < pageSize) break;
+    if (page.length < requestLimit) break;
   }
 
   return items;
@@ -200,10 +227,42 @@ export async function callApifyActor<T = any>(
   return outcome.items;
 }
 
+function positiveInt(value: unknown, fallback: number, min: number, max: number): number {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(Math.max(Math.trunc(n), min), max);
+}
+
+/** Hard ceilings passed to Apify itself so a misconfigured input cannot over-spend or over-scrape. */
+export function apifyToolRunLimits(
+  toolId: string,
+  input: Record<string, any>
+): { maxItems?: number; maxTotalChargeUsd?: number } {
+  let maxItems: number | undefined;
+  if (toolId === "facebook-ads") maxItems = positiveInt(input.count, 20, 1, 100);
+  else if (toolId === "linkedin-jobs") maxItems = positiveInt(input.limit, 20, 1, 100);
+  else if (toolId === "google-search" || toolId === "serp-leads") {
+    const queryCount = Math.max(
+      String(input.queries || "")
+        .split(/\r?\n/)
+        .map((q) => q.trim())
+        .filter(Boolean).length,
+      1
+    );
+    maxItems = Math.min(queryCount * positiveInt(input.maxPagesPerQuery, 1, 1, 100) * 10, 1000);
+  } else if (toolId === "google-maps") maxItems = positiveInt(input.maxResults, 20, 1, 500);
+  else if (toolId === "website-crawler") maxItems = positiveInt(input.maxCrawlPages, 5, 1, 20);
+
+  return {
+    maxItems,
+    maxTotalChargeUsd: config.apifyMaxChargeUsd,
+  };
+}
+
 async function startApifyToolRun(
   toolId: string,
   input: Record<string, any>,
-  options: { webhooks?: ApifyWebhookDefinition[] } = {}
+  options: ApifyRunOptions = {}
 ): Promise<{ actorId: string; apifyRunId: string; defaultDatasetId: string; status: string }> {
   let actorId: string;
   let actorInput: Record<string, any>;
@@ -277,7 +336,10 @@ async function startApifyToolRun(
     throw new Error(`Unsupported Apify tool: ${toolId}`);
   }
 
-  const started = await startApifyActorRun(actorId, actorInput, options);
+  const started = await startApifyActorRun(actorId, actorInput, {
+    ...apifyToolRunLimits(toolId, input),
+    ...options,
+  });
   return { actorId, ...started };
 }
 
@@ -327,7 +389,7 @@ export function mapFacebookAdsItems(items: any[], query: string) {
   for (const item of items) {
     const raw: RawRecord = {
       sourceId: "apify:facebook-ads",
-      sourceRef: item.adArchiveID || item.id || `fb_ad_${Math.random().toString(36).substring(2, 9)}`,
+      sourceRef: String(item.adArchiveID || item.id || stableRef("fb_ad", JSON.stringify(item).slice(0, 1000))),
       payload: item,
     };
 
@@ -382,7 +444,7 @@ export function mapLinkedinJobsItems(items: any[], keywords: string) {
   for (const item of items) {
     const raw: RawRecord = {
       sourceId: "apify:linkedin-jobs",
-      sourceRef: item.id || `li_job_${Math.random().toString(36).substring(2, 9)}`,
+      sourceRef: String(item.id || item.url || stableRef("li_job", JSON.stringify(item).slice(0, 1000))),
       payload: item,
     };
 
@@ -544,7 +606,7 @@ export function mapGooglePlacesItems(items: any[], keyword: string) {
   for (const item of items) {
     const raw: RawRecord = {
       sourceId: "apify:gmaps",
-      sourceRef: item.placeId || item.id || `apify_g_${Math.random().toString(36).substring(2, 9)}`,
+      sourceRef: String(item.placeId || item.id || stableRef("apify_g", `${item.title || item.name || ""}|${item.address || ""}|${item.phone || item.phoneUnformatted || ""}`)),
       payload: item,
     };
 

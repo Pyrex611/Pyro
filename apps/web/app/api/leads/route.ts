@@ -16,6 +16,7 @@ export async function GET(req: NextRequest) {
     const view = searchParams.get("view") || "companies"; // "companies" | "personnel"
     const search = searchParams.get("search")?.trim().toLowerCase();
     const runId = searchParams.get("runId");
+    const companyId = searchParams.get("companyId");
     const page = Math.max(Number(searchParams.get("page") ?? 1), 1);
     const pageSize = Math.min(Math.max(Number(searchParams.get("pageSize") ?? 25), 5), 100);
     const offset = (page - 1) * pageSize;
@@ -78,6 +79,14 @@ export async function GET(req: NextRequest) {
     const conditions: string[] = [];
     const values: unknown[] = [];
     let i = 1;
+
+    if (companyId) {
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(companyId)) {
+        return NextResponse.json({ error: "companyId must be a valid UUID" }, { status: 400 });
+      }
+      conditions.push(`p.company_id = $${i++}`);
+      values.push(companyId);
+    }
 
     // Personnel run scoping: scoped through parent company's run attribution
     if (runId) {

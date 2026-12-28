@@ -4,6 +4,7 @@ import { generateDedupeKey } from "./dedupe";
 import { calculateLeadScore } from "./scoring";
 import { normalizeDomain, normalizePhone } from "./normalize";
 import { extractAutoCustomFields, mergeDiscoveredDefinitions, type CustomFieldDefinition } from "./field-discovery";
+import { collectProvidedFields, sourceConfidenceTier } from "./provenance";
 import type { LeadCandidate, RawRecord } from "./types";
 
 export class NeonStore {
@@ -61,8 +62,9 @@ export class NeonStore {
   }
 
   /**
-   * SET-BASED BULK INGESTION CTE (Atomic Single-Trip with Intra-Batch Deduplication)
-   * Resolves intra-batch duplicate key collisions using window functions before upserting.
+   * SET-BASED BULK INGESTION CTE (Atomic Single-Trip with Intra-Batch + Cross-Source Deduplication)
+   * Resolves records to existing canonical leads by any strong identifier (domain, phone, NPI),
+   * not only by the record's preferred dedupe key, so NPPES + Apify + MoltSets sightings merge.
    */
   async ingestBatch(
     runId: string,
@@ -87,6 +89,7 @@ export class NeonStore {
 
       // 2. Prepare structured JSON array with strict lexical type narrowing
       const discoveredKeySamples = new Map<string, unknown>();
+      const confidenceTier = sourceConfidenceTier(sourceId);
 
       const preparedBatch = candidates.map(({ raw, candidate }) => {
         const customFields: Record<string, any> = {};
@@ -131,6 +134,12 @@ export class NeonStore {
         const dmEmail = dm?.email && typeof dm.email === "string" && dm.email.includes("@") ? dm.email.toLowerCase().trim() : null;
         const dmPhone = dm?.phone && typeof dm.phone === "string" ? dm.phone.trim() : null;
 
+        const signalValue = (type: string): string | null => {
+          const raw = candidate.signals?.find((s) => s.type === type)?.value;
+          return typeof raw === "string" && raw.trim() ? raw.trim() : null;
+        };
+        const dmRiskScore = signalValue("email_risk_score")?.toUpperCase() ?? null;
+
         return {
           sourceId,
           sourceRef: raw.sourceRef,
@@ -145,6 +154,8 @@ export class NeonStore {
           city: candidate.city || null,
           state: candidate.state || null,
           zip: candidate.zip || null,
+          lat: candidate.lat ?? null,
+          lng: candidate.lng ?? null,
           signals: candidate.signals || [],
           score,
           scoreReasons: reasons,
@@ -164,21 +175,48 @@ export class NeonStore {
           dmName,
           dmTitle,
           dmEmail,
-          dmPhone,
+          dmPhone: dmPhone ? normalizePhone(dmPhone) ?? dmPhone : null,
+          dmLinkedin: signalValue("linkedin_url"),
+          dmSeniority: signalValue("seniority"),
+          dmRiskScore,
+          fieldsProvided: collectProvidedFields(candidate),
+          confidenceTier,
         };
       });
 
-      // 3. EXECUTE SET-BASED CTE WITH INTRA-BATCH DEDUPLICATION
+      // 3. EXECUTE SET-BASED CTE WITH IDENTITY RESOLUTION + INTRA-BATCH DEDUPLICATION
       const bulkSql = `
         WITH raw_input AS (
           SELECT * FROM jsonb_to_recordset($1::jsonb) AS (
             "sourceId" TEXT, "sourceRef" TEXT, "rawPayload" JSONB,
             "name" TEXT, "niche" TEXT, "phone" TEXT, "email" TEXT, "website" TEXT,
             "domain" TEXT, "address" TEXT, "city" TEXT, "state" TEXT, "zip" TEXT,
+            "lat" DOUBLE PRECISION, "lng" DOUBLE PRECISION,
             "signals" JSONB, "score" INT, "scoreReasons" JSONB, "dedupeKey" TEXT, "customFields" JSONB,
             "npi" TEXT, "decisionMaker" JSONB,
-            "hasDm" BOOLEAN, "dmName" TEXT, "dmTitle" TEXT, "dmEmail" TEXT, "dmPhone" TEXT
+            "hasDm" BOOLEAN, "dmName" TEXT, "dmTitle" TEXT, "dmEmail" TEXT, "dmPhone" TEXT,
+            "dmLinkedin" TEXT, "dmSeniority" TEXT, "dmRiskScore" TEXT,
+            "fieldsProvided" JSONB, "confidenceTier" TEXT
           )
+        ),
+        -- Step 0: Resolve each record to an existing canonical lead by any strong identifier
+        identity_resolved AS (
+          SELECT ri.*,
+            COALESCE(
+              (SELECT l.dedupe_key
+               FROM leads l
+               WHERE (ri."domain" IS NOT NULL AND l.domain = ri."domain")
+                  OR (ri."phone" IS NOT NULL AND l.phone_e164 = ri."phone")
+                  OR (ri."npi" IS NOT NULL AND l.npi = ri."npi")
+               ORDER BY
+                 (l.domain = ri."domain") DESC NULLS LAST,
+                 (l.phone_e164 = ri."phone") DESC NULLS LAST,
+                 (l.npi = ri."npi") DESC NULLS LAST,
+                 l.created_at ASC
+               LIMIT 1),
+              ri."dedupeKey"
+            ) AS resolved_key
+          FROM raw_input ri
         ),
         -- Step A: Deduplicate raw records by (sourceId, sourceRef)
         distinct_raw AS (
@@ -202,21 +240,21 @@ export class NeonStore {
           SELECT * FROM (
             SELECT *,
                    ROW_NUMBER() OVER (
-                     PARTITION BY "dedupeKey" 
+                     PARTITION BY "resolved_key" 
                      ORDER BY ("phone" IS NOT NULL) DESC, ("email" IS NOT NULL) DESC, "score" DESC
                    ) as rn
-            FROM raw_input
+            FROM identity_resolved
           ) sub
           WHERE rn = 1
         ),
         upserted_leads AS (
           INSERT INTO leads (
-            name, niche, phone_e164, email, website, domain, address, city, state, zip,
+            name, niche, phone_e164, email, website, domain, address, city, state, zip, lat, lng,
             signals, score, score_reasons, dedupe_key, custom_fields, npi, decision_maker, updated_at
           )
           SELECT 
-            "name", "niche", "phone", "email", "website", "domain", "address", "city", "state", "zip",
-            "signals", "score", "scoreReasons", "dedupeKey", "customFields", "npi",
+            "name", "niche", "phone", "email", "website", "domain", "address", "city", "state", "zip", "lat", "lng",
+            "signals", "score", "scoreReasons", "resolved_key", "customFields", "npi",
             COALESCE("decisionMaker", '{}'::jsonb), NOW()
           FROM distinct_leads
           ON CONFLICT (dedupe_key) DO UPDATE SET
@@ -224,10 +262,17 @@ export class NeonStore {
             email = COALESCE(leads.email, EXCLUDED.email),
             website = COALESCE(leads.website, EXCLUDED.website),
             domain = COALESCE(leads.domain, EXCLUDED.domain),
+            address = COALESCE(leads.address, EXCLUDED.address),
+            city = COALESCE(leads.city, EXCLUDED.city),
+            state = COALESCE(leads.state, EXCLUDED.state),
+            zip = COALESCE(leads.zip, EXCLUDED.zip),
+            lat = COALESCE(leads.lat, EXCLUDED.lat),
+            lng = COALESCE(leads.lng, EXCLUDED.lng),
             npi = COALESCE(leads.npi, EXCLUDED.npi),
             decision_maker = CASE
               WHEN COALESCE(leads.decision_maker->>'name', '') = '' THEN COALESCE(EXCLUDED.decision_maker, leads.decision_maker)
               WHEN EXCLUDED.decision_maker->>'confidence' = 'HIGH' AND COALESCE(leads.decision_maker->>'confidence', 'LOW') <> 'HIGH' THEN EXCLUDED.decision_maker
+              WHEN EXCLUDED.decision_maker->>'confidence' = 'MEDIUM' AND COALESCE(leads.decision_maker->>'confidence', 'LOW') = 'LOW' THEN EXCLUDED.decision_maker
               ELSE leads.decision_maker
             END,
             signals = COALESCE((
@@ -243,26 +288,37 @@ export class NeonStore {
             updated_at = NOW()
           RETURNING id, dedupe_key
         ),
-        -- Step C: Deduplicate lead_sources by (lead_id, sourceId, sourceRef)
+        -- Step C: Deduplicate lead_sources by (lead_id, sourceId, sourceRef) with field-level provenance
         distinct_lead_sources AS (
           SELECT * FROM (
-            SELECT ul.id as lead_id, ri."sourceId", ri."sourceRef",
+            SELECT ul.id as lead_id, ir."sourceId", ir."sourceRef", ir."confidenceTier", ir."fieldsProvided",
                    ROW_NUMBER() OVER (
-                     PARTITION BY ul.id, ri."sourceId", ri."sourceRef" 
-                     ORDER BY 1
+                     PARTITION BY ul.id, ir."sourceId", ir."sourceRef" 
+                     ORDER BY jsonb_array_length(ir."fieldsProvided") DESC,
+                              CASE ir."confidenceTier" WHEN 'HIGH' THEN 3 WHEN 'MEDIUM' THEN 2 ELSE 1 END DESC
                    ) as rn
-            FROM raw_input ri
-            JOIN upserted_leads ul ON ri."dedupeKey" = ul.dedupe_key
+            FROM identity_resolved ir
+            JOIN upserted_leads ul ON ir."resolved_key" = ul.dedupe_key
           ) sub
           WHERE rn = 1
         ),
         linked_sources AS (
-          INSERT INTO lead_sources (lead_id, source_id, source_ref, confidence_tier, run_id)
-          SELECT lead_id, "sourceId", "sourceRef", 'MEDIUM', $2
+          INSERT INTO lead_sources (lead_id, source_id, source_ref, confidence_tier, fields_provided, run_id)
+          SELECT lead_id, "sourceId", "sourceRef", COALESCE("confidenceTier", 'LOW'), COALESCE("fieldsProvided", '[]'::jsonb), $2
           FROM distinct_lead_sources
-          ON CONFLICT (lead_id, source_id, source_ref) DO UPDATE SET run_id = EXCLUDED.run_id
+          ON CONFLICT (lead_id, source_id, source_ref) DO UPDATE SET
+            run_id = EXCLUDED.run_id,
+            confidence_tier = CASE
+              WHEN EXCLUDED.confidence_tier = 'HIGH' THEN 'HIGH'
+              WHEN EXCLUDED.confidence_tier = 'MEDIUM' AND lead_sources.confidence_tier = 'LOW' THEN 'MEDIUM'
+              ELSE lead_sources.confidence_tier
+            END,
+            fields_provided = COALESCE((
+              SELECT jsonb_agg(DISTINCT value)
+              FROM jsonb_array_elements_text(lead_sources.fields_provided || EXCLUDED.fields_provided) AS value
+            ), '[]'::jsonb)
         ),
-        -- Step D: Intra-Batch Deduplication for Personnel (Preserves all unique doctors across clinics)
+        -- Step D: Intra-Batch Deduplication for Personnel (company-scoped keys: one person can serve multiple practices)
         distinct_personnel AS (
           SELECT * FROM (
             SELECT 
@@ -270,30 +326,41 @@ export class NeonStore {
               ri."dmName" as full_name, 
               COALESCE(ri."dmTitle", 'Decision Maker') as title, 
               ri."dmEmail" as direct_email, 
-              ri."dmPhone" as direct_phone,
+              ri."dmPhone" as direct_phone, 
+              ri."dmLinkedin" as linkedin_url,
+              ri."dmSeniority" as seniority,
+              ri."dmRiskScore" as email_risk_score,
               CASE 
-                WHEN ri."dmEmail" IS NOT NULL AND ri."dmEmail" != '' THEN 'em:' || LOWER(ri."dmEmail") 
+                WHEN ri."dmEmail" IS NOT NULL AND ri."dmEmail" != '' THEN 'em:' || ul.id || ':' || LOWER(ri."dmEmail") 
                 ELSE 'pn:' || ul.id || ':' || LOWER(REGEXP_REPLACE(ri."dmName", '[^a-z0-9]', '', 'g')) 
               END as dedupe_key,
               ROW_NUMBER() OVER (
                 PARTITION BY CASE 
-                  WHEN ri."dmEmail" IS NOT NULL AND ri."dmEmail" != '' THEN 'em:' || LOWER(ri."dmEmail") 
+                  WHEN ri."dmEmail" IS NOT NULL AND ri."dmEmail" != '' THEN 'em:' || ul.id || ':' || LOWER(ri."dmEmail") 
                   ELSE 'pn:' || ul.id || ':' || LOWER(REGEXP_REPLACE(ri."dmName", '[^a-z0-9]', '', 'g')) 
                 END
                 ORDER BY (ri."dmEmail" IS NOT NULL) DESC
               ) as rn
-            FROM raw_input ri
-            JOIN upserted_leads ul ON ri."dedupeKey" = ul.dedupe_key
+            FROM identity_resolved ri
+            JOIN upserted_leads ul ON ri."resolved_key" = ul.dedupe_key
             WHERE ri."hasDm" = TRUE AND ri."dmName" IS NOT NULL AND length(trim(ri."dmName")) >= 3
           ) sub
           WHERE rn = 1
         )
-        INSERT INTO personnel (company_id, full_name, title, direct_email, direct_phone, dedupe_key, is_primary_decision_maker, run_id)
-        SELECT company_id, full_name, title, direct_email, direct_phone, dedupe_key, TRUE, $2
+        INSERT INTO personnel (
+          company_id, full_name, title, direct_email, direct_phone, linkedin_url, seniority,
+          email_risk_score, dedupe_key, is_primary_decision_maker, run_id
+        )
+        SELECT
+          company_id, full_name, title, direct_email, direct_phone, linkedin_url, seniority,
+          email_risk_score, dedupe_key, TRUE, $2
         FROM distinct_personnel
         ON CONFLICT (dedupe_key) DO UPDATE SET
           direct_email = COALESCE(personnel.direct_email, EXCLUDED.direct_email),
           direct_phone = COALESCE(personnel.direct_phone, EXCLUDED.direct_phone),
+          linkedin_url = COALESCE(personnel.linkedin_url, EXCLUDED.linkedin_url),
+          seniority = COALESCE(personnel.seniority, EXCLUDED.seniority),
+          email_risk_score = COALESCE(personnel.email_risk_score, EXCLUDED.email_risk_score),
           run_id = COALESCE(EXCLUDED.run_id, personnel.run_id),
           updated_at = NOW();
       `;

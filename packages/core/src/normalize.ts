@@ -27,3 +27,11 @@ export const GENERIC_DOMAINS = new Set([
   "facebook.com", "instagram.com", "linktr.ee", "yelp.com", "vagaro.com",
   "square.site", "wixsite.com", "squarespace.com", "google.com", "linkedin.com", "tiktok.com"
 ]);
+export function stableRef(prefix: string, seed: string): string {
+  let hash = 2166136261;
+  for (let i = 0; i < seed.length; i++) {
+    hash ^= seed.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `${prefix}_${(hash >>> 0).toString(16).padStart(8, "0")}`;
+}

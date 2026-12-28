@@ -6,6 +6,8 @@ import {
   searchMoltsetsCompanies,
   findDecisionMakersForDomains,
   moltsetsLinkedinToBestEmail,
+  moltsetsLinkedinToMobilePhone,
+  VALID_SENIORITIES,
   moltsetsLinkedinToBusinessEmail,
   moltsetsLinkedinToBestPersonalEmail,
   moltsetsReverseEmailLookup,
@@ -40,6 +42,8 @@ export async function executeMoltsetsTool(
       seniority = ["Owner", "Partner"];
     } else if (input.seniority_preset === "c_suite_only") {
       seniority = ["C Suite"];
+    } else if (input.seniority_preset === "any") {
+      seniority = [...VALID_SENIORITIES];
     } else if (Array.isArray(input.seniority)) {
       seniority = input.seniority.map(String);
     }
@@ -87,6 +91,9 @@ export async function executeMoltsetsTool(
   }
   if (toolId === "linkedin_to_business_email") {
     return moltsetsLinkedinToBusinessEmail(String(input.linkedin_url || ""));
+  }
+  if (toolId === "linkedin_to_mobile_phone") {
+    return moltsetsLinkedinToMobilePhone(String(input.linkedin_url || ""));
   }
   if (toolId === "linkedin_to_best_personal_email_usa") {
     return moltsetsLinkedinToBestPersonalEmail(String(input.linkedin_url || ""));

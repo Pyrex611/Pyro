@@ -29,6 +29,9 @@ describe("tool catalog", () => {
       "moltsets.records": 25,
     });
     expect(getToolSpec("nppes", "search_npi")?.estimateUnits({})).toEqual({});
+    expect(getToolSpec("moltsets", "linkedin_to_mobile_phone")?.estimateUnits({})).toEqual({
+      "moltsets.phone_tokens": 1,
+    });
   });
 });
 

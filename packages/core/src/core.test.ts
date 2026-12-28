@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { normalizePhone, normalizeDomain, normalizeAddress, GENERIC_DOMAINS } from "./normalize";
+import { normalizePhone, normalizeDomain, normalizeAddress, GENERIC_DOMAINS, stableRef } from "./normalize";
+import { collectProvidedFields, sourceConfidenceTier } from "./provenance";
 import { generateDedupeKey } from "./dedupe";
 import { calculateLeadScore } from "./scoring";
 import { Budget, BudgetExceeded } from "./budget";
@@ -184,5 +185,37 @@ describe("budget", () => {
     b.spend("moltsets.tokens", 30);
     b.spend("moltsets.tokens", 20);
     expect(b.snapshot()).toEqual({ "moltsets.tokens": 50 });
+  });
+});
+
+describe("stable refs and provenance", () => {
+  it("produces deterministic source refs for identical seeds", () => {
+    expect(stableRef("fb_ad", "page-1|ad-2")).toBe(stableRef("fb_ad", "page-1|ad-2"));
+    expect(stableRef("fb_ad", "a")).not.toBe(stableRef("fb_ad", "b"));
+  });
+
+  it("maps source trust tiers", () => {
+    expect(sourceConfidenceTier("nppes:search_npi")).toBe("HIGH");
+    expect(sourceConfidenceTier("apify:google-maps")).toBe("MEDIUM");
+    expect(sourceConfidenceTier("moltsets:search_people")).toBe("MEDIUM");
+    expect(sourceConfidenceTier("mock")).toBe("LOW");
+  });
+
+  it("records which fields a candidate actually provided", () => {
+    const fields = collectProvidedFields({
+      name: "Glow Aesthetics",
+      niche: "med spa",
+      phone: "+16145550101",
+      website: "https://glow.example.com",
+      city: "Columbus",
+      state: "OH",
+      signals: [{ type: "ad_active", value: true }],
+      decisionMaker: { name: "Sarah Vance", confidence: "HIGH" },
+    });
+    expect(fields).toEqual(
+      expect.arrayContaining(["name", "niche", "phone", "website", "city", "state", "decision_maker", "signals"])
+    );
+    expect(fields).not.toContain("email");
+    expect(fields).not.toContain("npi");
   });
 });

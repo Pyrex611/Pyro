@@ -58,8 +58,9 @@ describe("NPPES record mapping", () => {
     expect(candidate.city).toBe("Columbus");
     expect(candidate.phone).toBe("+16145550101");
     expect(candidate.decisionMaker?.name).toBe("Sarah Vance");
-    expect(candidate.decisionMaker?.confidence).toBe("MEDIUM");
+    expect(candidate.decisionMaker?.confidence).toBe("LOW");
     expect(candidate.signals).toContainEqual({ type: "registry_entity_type", value: "organization" });
+    expect(candidate.signals).toContainEqual({ type: "authorized_official_unverified", value: true });
   });
 
   it("does not invent a clinic name or credential for an individual NPI", () => {
@@ -74,8 +75,9 @@ describe("NPPES record mapping", () => {
     expect(candidate.name).toBe("Jane Doe");
     expect(candidate.name).not.toContain("MD");
     expect(candidate.decisionMaker?.name).toBe("Jane Doe");
-    expect(candidate.decisionMaker?.confidence).toBe("MEDIUM");
+    expect(candidate.decisionMaker?.confidence).toBe("LOW");
     expect(candidate.signals).toContainEqual({ type: "registry_entity_type", value: "individual" });
+    expect(candidate.signals).toContainEqual({ type: "individual_npi_seed", value: true });
   });
 });
 

@@ -11,6 +11,10 @@ export const config = {
     const n = Number.parseFloat((process.env.APIFY_MAX_CHARGE_USD_PER_RUN ?? "").trim());
     return Number.isFinite(n) && n > 0 ? n : undefined;
   })(),
+  midasExportUrl: (process.env.MIDAS_EXPORT_URL ?? "").trim(),
+  midasExportToken: (process.env.MIDAS_EXPORT_TOKEN ?? "").trim(),
+  crmExportUrl: (process.env.CRM_EXPORT_URL ?? "").trim(),
+  crmExportToken: (process.env.CRM_EXPORT_TOKEN ?? "").trim(),
   publicUrl: (
     process.env.PYRO_PUBLIC_URL ||
     (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "")

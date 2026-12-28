@@ -4,7 +4,18 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { DynamicIsland } from "@/components/dynamic-island";
+import { StatusBadge } from "@/components/badge";
+import { Icon } from "@/components/icons";
 import { toCsvString } from "@/lib/csv";
+import {
+  ConfirmDialog,
+  EmptyState,
+  Notice,
+  PageHeader,
+  Skeleton,
+  Spinner,
+  StatCard,
+} from "@/components/ui";
 
 interface PageProps {
   params: { id: string };
@@ -19,8 +30,8 @@ export default function RunDetailPage({ params }: PageProps) {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshMsg, setRefreshMsg] = useState<string | null>(null);
+  const [actionMessage, setActionMessage] = useState<{ tone: "success" | "danger"; text: string } | null>(null);
 
-  // Selection & Non-blocking Modal State
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -31,7 +42,6 @@ export default function RunDetailPage({ params }: PageProps) {
       const runRes = await fetch(`/api/runs/${id}`);
       const runData = await runRes.json();
       setRun(runData.run);
-
       const leadsRes = await fetch(`/api/leads?runId=${id}&view=${view}&pageSize=100`);
       const leadsData = await leadsRes.json();
       setItems(leadsData.items ?? []);
@@ -54,7 +64,7 @@ export default function RunDetailPage({ params }: PageProps) {
 
   function toggleSelectAll() {
     if (selectedIds.size === items.length) setSelectedIds(new Set());
-    else setSelectedIds(new Set(items.map((i) => i.id)));
+    else setSelectedIds(new Set(items.map((item) => item.id)));
   }
 
   function toggleRow(rowId: string, e: React.MouseEvent) {
@@ -65,7 +75,6 @@ export default function RunDetailPage({ params }: PageProps) {
     setSelectedIds(next);
   }
 
-  // Non-blocking Delete Execution
   async function confirmDelete() {
     setDeleting(true);
     try {
@@ -77,26 +86,23 @@ export default function RunDetailPage({ params }: PageProps) {
       if (res.ok) {
         setSelectedIds(new Set());
         setShowDeleteModal(false);
-        loadData();
+        await loadData();
       }
     } finally {
       setDeleting(false);
     }
   }
 
-  // SAFE PIPELINE STAGING (Replaces URL overflow with short server-side token)
   async function handleFeedToMoltsets() {
     setStaging(true);
+    setActionMessage(null);
     try {
-      const targetItems = selectedIds.size > 0 ? items.filter((i) => selectedIds.has(i.id)) : items;
-      const domains = targetItems.map((l) => l.domain || l.company_domain).filter(Boolean);
-
+      const targetItems = selectedIds.size > 0 ? items.filter((item) => selectedIds.has(item.id)) : items;
+      const domains = targetItems.map((lead) => lead.domain || lead.company_domain).filter(Boolean);
       if (!domains.length) {
-        alert("No website domains available to feed into MoltSets.");
+        setActionMessage({ tone: "danger", text: "No website domains available to feed into MoltSets." });
         return;
       }
-
-      // Stage server-side
       const res = await fetch("/api/pipelines/stage", {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -106,26 +112,26 @@ export default function RunDetailPage({ params }: PageProps) {
           payload: { domains: domains.join(",") },
         }),
       });
-
-      const { stageId } = await res.json();
-      // Navigate using clean token (<50 chars)
-      router.push(`/sources/moltsets?tool=batch_domains&stageId=${stageId}`);
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.stageId) throw new Error(data?.error || "Failed to stage pipeline payload");
+      router.push(`/sources/moltsets?tool=batch_domains&stageId=${data.stageId}`);
+    } catch (err: any) {
+      setActionMessage({ tone: "danger", text: err.message });
     } finally {
       setStaging(false);
     }
   }
 
   async function exportSelectedCsv() {
-    const toExport = selectedIds.size > 0 ? items.filter((i) => selectedIds.has(i.id)) : items;
+    const toExport = selectedIds.size > 0 ? items.filter((item) => selectedIds.has(item.id)) : items;
     if (!toExport.length) return;
-
     const csv = toCsvString(toExport);
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `pyro_run_${id.slice(0, 8)}_${view}.csv`;
-    a.click();
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = `pyro_run_${id.slice(0, 8)}_${view}.csv`;
+    anchor.click();
     URL.revokeObjectURL(url);
   }
 
@@ -136,8 +142,10 @@ export default function RunDetailPage({ params }: PageProps) {
       const res = await fetch(`/api/runs/${id}/refresh`, { method: "POST" });
       const data = await res.json();
       if (res.ok) {
-        setRefreshMsg(data.message || "Successfully refreshed leads!");
+        setRefreshMsg(data.message || "Re-parsed raw records.");
         await loadData();
+      } else {
+        setActionMessage({ tone: "danger", text: data?.error || "Refresh failed" });
       }
     } finally {
       setRefreshing(false);
@@ -145,254 +153,307 @@ export default function RunDetailPage({ params }: PageProps) {
   }
 
   if (loading && !run) {
-    return <div className="text-sm p-8 text-gray-400">Loading run details...</div>;
+    return (
+      <div className="space-y-5">
+        <Skeleton className="h-10 w-64" />
+        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+          {Array.from({ length: 4 }).map((_, idx) => (
+            <Skeleton key={idx} className="h-24 w-full" />
+          ))}
+        </div>
+        <Skeleton className="h-56 w-full" />
+      </div>
+    );
   }
 
   if (!run) {
     return (
-      <div className="card space-y-2">
-        <h2 className="text-lg font-bold text-red-600">Run Not Found</h2>
-        <Link href="/runs" className="text-sm underline text-brand">← Back to Runs</Link>
+      <div className="card mx-auto max-w-lg space-y-3 py-12 text-center">
+        <h2 className="text-lg font-semibold text-ink">Run not found</h2>
+        <Link href="/runs" className="btn btn-secondary btn-sm inline-flex">
+          <Icon.arrowLeft size={14} />
+          Back to runs
+        </Link>
       </div>
     );
   }
 
   return (
     <div className="space-y-6">
-      {/* Top Header */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <Link href="/runs" className="btn-outline text-xs py-1.5 px-3">
-            ← Back to Runs
-          </Link>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-xl font-bold">Run {run.id.slice(0, 8)}</h1>
-              <span className="badge-teal capitalize font-semibold">{run.status}</span>
-            </div>
-            <p className="text-xs font-mono mt-0.5 text-gray-400">Source: {run.source_id}</p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <button
-            onClick={handleRefresh}
-            disabled={refreshing}
-            className="btn-outline text-xs flex items-center gap-1.5"
-            title="Re-evaluates saved raw records using latest mappers and scoring engine"
-          >
-            <span>↻</span> {refreshing ? "Re-parsing..." : "Re-parse & Refresh"}
-          </button>
-
-          {items.length > 0 && (
-            <button
-              onClick={handleFeedToMoltsets}
-              disabled={staging}
-              className="btn-primary text-xs flex items-center gap-1.5"
-            >
-              <span>⚡</span> {staging ? "Staging..." : "Feed to MoltSets"}
-            </button>
-          )}
-
-          <a href={`/api/runs/${run.id}/records?format=csv`} className="btn-outline text-xs">
-            Export CSV
-          </a>
-        </div>
-      </div>
-
-      {refreshMsg && (
-        <div className="p-3 rounded-md bg-brand-subtle border border-brand/30 text-xs text-brand font-medium">
-          ✓ {refreshMsg}
-        </div>
-      )}
-
-      {/* KPI Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-        <div className="card text-center">
-          <div className="text-xs text-gray-400">Raw Items Scraped</div>
-          <div className="text-2xl font-bold mt-1">{run.records_raw}</div>
-        </div>
-        <div className="card text-center">
-          <div className="text-xs text-gray-400">Canonical Leads Deduped</div>
-          <div className="text-2xl font-bold mt-1 text-emerald-800">{run.records_deduped}</div>
-        </div>
-        <div className="card text-center">
-          <div className="text-xs text-gray-400">Started At</div>
-          <div className="text-xs font-mono mt-2">{run.started_at ? new Date(run.started_at).toLocaleTimeString() : "—"}</div>
-        </div>
-        <div className="card text-center">
-          <div className="text-xs text-gray-400">Finished At</div>
-          <div className="text-xs font-mono mt-2">{run.finished_at ? new Date(run.finished_at).toLocaleTimeString() : "—"}</div>
+      <div className="space-y-3">
+        <Link
+          href="/runs"
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted hover:text-ink"
+        >
+          <Icon.arrowLeft size={14} />
+          Runs
+        </Link>
+        <PageHeader
+          title={`Run ${run.id.slice(0, 8)}`}
+          description={`Source: ${run.source_id}`}
+          actions={
+            <>
+              <button
+                type="button"
+                onClick={handleRefresh}
+                disabled={refreshing}
+                className="btn btn-secondary btn-sm"
+                title="Re-evaluates saved raw records using the latest mappers and scoring engine"
+              >
+                {refreshing ? <Spinner size={13} /> : <Icon.refresh size={14} />}
+                {refreshing ? "Re-parsing..." : "Re-parse"}
+              </button>
+              {items.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleFeedToMoltsets}
+                  disabled={staging}
+                  className="btn btn-primary btn-sm"
+                >
+                  {staging ? <Spinner size={13} /> : <Icon.bolt size={14} />}
+                  {staging ? "Staging..." : "Feed to MoltSets"}
+                </button>
+              )}
+              <a href={`/api/runs/${run.id}/records?format=csv`} className="btn btn-secondary btn-sm">
+                <Icon.download size={14} />
+                Export CSV
+              </a>
+            </>
+          }
+        />
+        <div className="flex flex-wrap items-center gap-2">
+          <StatusBadge status={run.status} />
         </div>
       </div>
 
-      {/* Centralized Dynamic Island Switcher */}
+      {refreshMsg && <Notice tone="success">✓ {refreshMsg}</Notice>}
+      {actionMessage && <Notice tone={actionMessage.tone}>{actionMessage.text}</Notice>}
+
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <StatCard label="Raw items scraped" value={run.records_raw ?? 0} icon={<Icon.layers size={17} />} />
+        <StatCard
+          label="Canonical leads"
+          value={run.records_deduped ?? 0}
+          icon={<Icon.target size={17} />}
+          tone="accent"
+        />
+        <StatCard
+          label="Started"
+          value={
+            <span className="text-sm font-semibold">
+              {run.started_at ? new Date(run.started_at).toLocaleTimeString() : "—"}
+            </span>
+          }
+          icon={<Icon.clock size={17} />}
+        />
+        <StatCard
+          label="Finished"
+          value={
+            <span className="text-sm font-semibold">
+              {run.finished_at ? new Date(run.finished_at).toLocaleTimeString() : "—"}
+            </span>
+          }
+          icon={<Icon.checkCircle size={17} />}
+        />
+      </div>
+
       <DynamicIsland
         view={view}
-        onViewChange={(v) => setView(v)}
+        onViewChange={(next) => setView(next)}
         companiesCount={view === "companies" ? items.length : undefined}
         personnelCount={view === "personnel" ? items.length : undefined}
       />
 
-      {/* Scoped Data Table */}
-      <div className="card overflow-hidden p-0 shadow-sm relative">
-        <div className="p-4 border-b flex justify-between items-center bg-[#f7f7f5]" style={{ borderColor: "var(--border)" }}>
-          <span className="font-semibold text-sm">
-            {view === "companies" ? "Practices Discovered in this Run" : "Personnel Discovered in this Run"} ({items.length})
-          </span>
-          <span className="text-xs text-brand font-medium">Attributed to Run {run.id.slice(0, 8)}</span>
+      <div className="card overflow-hidden p-0">
+        <div className="card-header">
+          <h2 className="section-title">
+            {view === "companies" ? "Practices discovered" : "Personnel discovered"} ({items.length})
+          </h2>
+          <span className="font-mono text-[11px] text-ink-muted">Run {run.id.slice(0, 8)}</span>
         </div>
 
-        {view === "companies" ? (
-          <table className="w-full text-left text-sm border-collapse">
-            <thead>
-              <tr className="border-b text-xs text-gray-600 bg-white" style={{ borderColor: "var(--border)" }}>
-                <th className="py-2.5 px-4 w-10">
-                  <input
-                    type="checkbox"
-                    checked={items.length > 0 && selectedIds.size === items.length}
-                    onChange={toggleSelectAll}
-                    className="rounded border-gray-300 cursor-pointer"
-                  />
-                </th>
-                <th className="py-2.5 px-4 font-semibold">Practice Name</th>
-                <th className="py-2.5 px-4 font-semibold">Fit Score</th>
-                <th className="py-2.5 px-4 font-semibold">General Phone</th>
-                <th className="py-2.5 px-4 font-semibold">Domain</th>
-                <th className="py-2.5 px-4 font-semibold">Decision Maker</th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.length === 0 ? (
-                <tr><td colSpan={6} className="text-center py-8 text-xs text-gray-400">No practices attributed to this run yet.</td></tr>
-              ) : (
-                items.map((lead) => {
-                  const isSelected = selectedIds.has(lead.id);
-                  return (
-                    <tr key={lead.id} className={`border-b transition-colors cursor-pointer ${isSelected ? "bg-brand-subtle/60" : "hover:bg-gray-50/50"}`}>
-                      <td className="py-2.5 px-4" onClick={(e) => toggleRow(lead.id, e)}>
-                        <input type="checkbox" checked={isSelected} onChange={() => {}} className="rounded cursor-pointer" />
-                      </td>
-                      <td className="py-2.5 px-4 font-medium">{lead.name}</td>
-                      <td className="py-2.5 px-4">
-                        <span className={`text-xs px-2 py-0.5 rounded-full font-bold ${
-                          lead.score >= 75 ? "bg-brand-subtle text-brand" : "bg-gray-100 text-gray-500"
-                        }`}>
-                          {lead.score}/100
-                        </span>
-                      </td>
-                      <td className="py-2.5 px-4 font-mono text-xs">{lead.phone_e164 || "—"}</td>
-                      <td className="py-2.5 px-4 text-xs font-mono">{lead.domain || "—"}</td>
-                      <td className="py-2.5 px-4 text-xs">
-                        {lead.decision_maker?.name ? (
-                          <div>
-                            <div className="font-medium">{lead.decision_maker.name}</div>
-                            <div className="text-gray-400">{lead.decision_maker.title}</div>
-                          </div>
-                        ) : (
-                          <span className="text-gray-400">Unresolved</span>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        ) : (
-          <table className="w-full text-left text-sm border-collapse">
-            <thead>
-              <tr className="border-b text-xs text-gray-600 bg-white" style={{ borderColor: "var(--border)" }}>
-                <th className="py-2.5 px-4 w-10">
-                  <input
-                    type="checkbox"
-                    checked={items.length > 0 && selectedIds.size === items.length}
-                    onChange={toggleSelectAll}
-                    className="rounded border-gray-300 cursor-pointer"
-                  />
-                </th>
-                <th className="py-2.5 px-4 font-semibold">Individual Name</th>
-                <th className="py-2.5 px-4 font-semibold">Title</th>
-                <th className="py-2.5 px-4 font-semibold">Direct Email</th>
-                <th className="py-2.5 px-4 font-semibold">Direct Phone</th>
-                <th className="py-2.5 px-4 font-semibold">Practice Affiliation</th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.length === 0 ? (
-                <tr><td colSpan={6} className="text-center py-8 text-xs text-gray-400">No personnel attributed to this run yet.</td></tr>
-              ) : (
-                items.map((p) => {
-                  const isSelected = selectedIds.has(p.id);
-                  return (
-                    <tr key={p.id} className={`border-b transition-colors cursor-pointer ${isSelected ? "bg-brand-subtle/60" : "hover:bg-gray-50/50"}`}>
-                      <td className="py-2.5 px-4" onClick={(e) => toggleRow(p.id, e)}>
-                        <input type="checkbox" checked={isSelected} onChange={() => {}} className="rounded cursor-pointer" />
-                      </td>
-                      <td className="py-2.5 px-4 font-medium">{p.full_name}</td>
-                      <td className="py-2.5 px-4 text-xs font-medium text-gray-700">{p.title || "—"}</td>
-                      <td className="py-2.5 px-4 text-xs font-mono text-emerald-800">{p.direct_email || "—"}</td>
-                      <td className="py-2.5 px-4 text-xs font-mono">{p.direct_phone || "—"}</td>
-                      <td className="py-2.5 px-4 text-xs font-medium text-gray-800">{p.company_name || p.company_domain || "—"}</td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        )}
+        <div className="table-wrap">
+          {view === "companies" ? (
+            <table className="table">
+              <thead>
+                <tr>
+                  <th className="w-10">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all practices"
+                      checked={items.length > 0 && selectedIds.size === items.length}
+                      onChange={toggleSelectAll}
+                      className="cursor-pointer"
+                    />
+                  </th>
+                  <th>Practice</th>
+                  <th>Score</th>
+                  <th>Phone</th>
+                  <th>Domain</th>
+                  <th>Decision maker</th>
+                </tr>
+              </thead>
+              <tbody>
+                {items.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="table-empty">
+                      <EmptyState
+                        icon={<Icon.target size={18} />}
+                        title="No practices attributed to this run"
+                        description="Records ingested from this run will appear here automatically."
+                      />
+                    </td>
+                  </tr>
+                ) : (
+                  items.map((lead) => {
+                    const isSelected = selectedIds.has(lead.id);
+                    return (
+                      <tr key={lead.id} className={isSelected ? "row-selected" : ""}>
+                        <td onClick={(e) => toggleRow(lead.id, e)}>
+                          <input
+                            type="checkbox"
+                            aria-label={`Select ${lead.name}`}
+                            checked={isSelected}
+                            onChange={() => {}}
+                            className="cursor-pointer"
+                          />
+                        </td>
+                        <td className="font-medium text-ink">{lead.name}</td>
+                        <td>
+                          <span
+                            className={`badge ${
+                              lead.score >= 75 ? "badge-success" : lead.score >= 40 ? "badge-warn" : "badge-neutral"
+                            } tabular-nums`}
+                          >
+                            {lead.score}/100
+                          </span>
+                        </td>
+                        <td className="font-mono text-xs">{lead.phone_e164 || "—"}</td>
+                        <td className="font-mono text-xs">{lead.domain || "—"}</td>
+                        <td className="text-xs">
+                          {lead.decision_maker?.name ? (
+                            <div>
+                              <div className="font-medium text-ink">{lead.decision_maker.name}</div>
+                              <div className="text-ink-muted">{lead.decision_maker.title}</div>
+                            </div>
+                          ) : (
+                            <span className="text-ink-muted">Unresolved</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          ) : (
+            <table className="table">
+              <thead>
+                <tr>
+                  <th className="w-10">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all personnel"
+                      checked={items.length > 0 && selectedIds.size === items.length}
+                      onChange={toggleSelectAll}
+                      className="cursor-pointer"
+                    />
+                  </th>
+                  <th>Individual</th>
+                  <th>Title</th>
+                  <th>Direct email</th>
+                  <th>Direct phone</th>
+                  <th>Practice</th>
+                </tr>
+              </thead>
+              <tbody>
+                {items.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="table-empty">
+                      <EmptyState
+                        icon={<Icon.user size={18} />}
+                        title="No personnel attributed to this run"
+                        description="Named decision-makers resolved from this run will appear here."
+                      />
+                    </td>
+                  </tr>
+                ) : (
+                  items.map((person) => {
+                    const isSelected = selectedIds.has(person.id);
+                    return (
+                      <tr key={person.id} className={isSelected ? "row-selected" : ""}>
+                        <td onClick={(e) => toggleRow(person.id, e)}>
+                          <input
+                            type="checkbox"
+                            aria-label={`Select ${person.full_name}`}
+                            checked={isSelected}
+                            onChange={() => {}}
+                            className="cursor-pointer"
+                          />
+                        </td>
+                        <td className="font-medium text-ink">{person.full_name}</td>
+                        <td className="text-xs font-medium">{person.title || "—"}</td>
+                        <td className="font-mono text-xs">{person.direct_email || "—"}</td>
+                        <td className="font-mono text-xs">{person.direct_phone || "—"}</td>
+                        <td className="text-xs font-medium text-ink-secondary">
+                          {person.company_name || person.company_domain || "—"}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          )}
+        </div>
       </div>
 
-      {/* Floating Bulk Action Bar */}
       {selectedIds.size > 0 && (
-        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-40 bg-white border border-brand rounded-xl shadow-2xl px-6 py-3 flex items-center gap-4">
-          <div className="text-xs font-semibold text-brand">
-            {selectedIds.size} {view} selected
-          </div>
-          <div className="h-4 w-px bg-gray-200"></div>
-          <button onClick={exportSelectedCsv} className="btn-primary text-xs py-1.5 px-3">
-            Download CSV ({selectedIds.size})
+        <div className="floating-bar fixed bottom-5 left-1/2 z-40 flex max-w-[calc(100vw-2rem)] flex-wrap items-center gap-2 rounded-2xl border border-[var(--border)] bg-surface px-3 py-2.5 shadow-[var(--shadow-lg)]">
+          <span className="px-1 text-xs font-semibold text-brand">{selectedIds.size} selected</span>
+          <span className="hidden h-4 w-px bg-[var(--border)] sm:block" />
+          <button type="button" onClick={exportSelectedCsv} className="btn btn-primary btn-sm">
+            <Icon.download size={14} />
+            CSV
           </button>
           {view === "companies" && (
-            <button onClick={handleFeedToMoltsets} disabled={staging} className="btn-outline text-xs text-brand py-1.5 px-3">
-              ⚡ {staging ? "Staging..." : "Feed Selected to MoltSets"}
+            <button
+              type="button"
+              onClick={handleFeedToMoltsets}
+              disabled={staging}
+              className="btn btn-secondary btn-sm"
+            >
+              <Icon.bolt size={14} />
+              {staging ? "Staging..." : "Feed selected"}
             </button>
           )}
           <button
+            type="button"
             onClick={() => setShowDeleteModal(true)}
-            className="btn-outline text-xs text-red-600 border-red-300 hover:bg-red-50 py-1.5 px-3 font-semibold"
+            className="btn btn-danger btn-sm"
           >
-            Delete Selected ({selectedIds.size})
+            <Icon.trash size={14} />
+            Delete
           </button>
-          <button onClick={() => setSelectedIds(new Set())} className="text-xs text-gray-400 hover:text-gray-600">
-            Deselect
+          <button type="button" onClick={() => setSelectedIds(new Set())} className="btn btn-ghost btn-sm">
+            Clear
           </button>
         </div>
       )}
 
-      {/* Non-Blocking Delete Confirmation Modal (Zero Native Alerts) */}
-      {showDeleteModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm" onClick={() => setShowDeleteModal(false)}>
-          <div className="bg-white rounded-xl max-w-sm w-full p-6 space-y-4 shadow-2xl" onClick={(e) => e.stopPropagation()}>
-            <h3 className="font-bold text-base text-gray-900">Confirm Deletion</h3>
-            <p className="text-xs text-gray-600 leading-relaxed">
-              Are you sure you want to permanently delete <b>{selectedIds.size}</b> selected {view} from this run? This action cannot be undone.
-            </p>
-            <div className="pt-2 flex justify-end gap-2">
-              <button onClick={() => setShowDeleteModal(false)} className="btn-outline text-xs">
-                Cancel
-              </button>
-              <button
-                onClick={confirmDelete}
-                disabled={deleting}
-                className="btn-primary text-xs bg-red-600 hover:bg-red-700 border-transparent text-white"
-              >
-                {deleting ? "Deleting..." : "Permanently Delete"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <ConfirmDialog
+        open={showDeleteModal}
+        title="Confirm deletion"
+        description={
+          <>
+            Permanently delete <b>{selectedIds.size}</b> selected {view} from this run? This action cannot be undone.
+          </>
+        }
+        confirmLabel="Permanently delete"
+        busy={deleting}
+        onConfirm={confirmDelete}
+        onCancel={() => setShowDeleteModal(false)}
+      />
     </div>
   );
 }

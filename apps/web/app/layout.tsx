@@ -1,30 +1,30 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import "./globals.css";
-import { Sidebar } from "@/components/sidebar";
-import { StatusBanner } from "@/components/status-banner";
+import { AppShell } from "@/components/app-shell";
+import { isNeonConfigured, isApifyConfigured, isMoltsetsConfigured } from "@/lib/config";
 
 export const metadata: Metadata = {
-  title: "Pyro — PyrexxAI Healthcare Lead Engine",
+  title: "Pyro — PyrexxAI Lead Engine",
   description: "High-intent healthcare lead sourcing, deduplication, and scoring platform.",
+};
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  themeColor: "#0f6e56",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" className="h-full">
-      <body className="h-full overflow-hidden bg-[var(--bg)] text-[var(--text)]">
-        <div className="flex h-screen w-screen overflow-hidden">
-          {/* Static, Non-Scrolling Navigation Sidebar */}
-          <Sidebar />
-
-          {/* Viewport Content Column */}
-          <div className="flex-1 flex flex-col min-w-0 h-screen overflow-hidden">
-            <StatusBanner />
-            {/* The ONLY container that scrolls vertically */}
-            <main className="flex-1 overflow-y-auto p-8 max-w-7xl w-full mx-auto">
-              {children}
-            </main>
-          </div>
-        </div>
+      <body className="min-h-screen bg-[var(--bg)] font-sans text-[var(--text)] antialiased">
+        <AppShell
+          dbConfigured={isNeonConfigured()}
+          apifyConfigured={isApifyConfigured()}
+          moltsetsConfigured={isMoltsetsConfigured()}
+        >
+          {children}
+        </AppShell>
       </body>
     </html>
   );

@@ -1,9 +1,11 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { FieldDefinition } from "@/lib/manifest";
+import { StatusBadge } from "@/components/badge";
+import { Icon } from "@/components/icons";
+import { EmptyState, Notice, PageHeader, Skeleton, Spinner } from "@/components/ui";
 
 interface WorkflowPublicStep {
   key: string;
@@ -37,14 +39,6 @@ interface WorkflowRunSummary {
   error?: string | null;
 }
 
-function statusClass(status: string): string {
-  if (status === "succeeded") return "bg-emerald-50 text-emerald-700 border-emerald-200";
-  if (status === "failed") return "bg-red-50 text-red-700 border-red-200";
-  if (status === "waiting") return "bg-amber-50 text-amber-800 border-amber-200";
-  if (status === "running") return "bg-blue-50 text-blue-700 border-blue-200";
-  return "bg-gray-100 text-gray-600 border-gray-200";
-}
-
 export default function WorkflowsPage() {
   const router = useRouter();
   const [workflows, setWorkflows] = useState<WorkflowPublic[]>([]);
@@ -54,6 +48,7 @@ export default function WorkflowsPage() {
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [runsLoading, setRunsLoading] = useState(true);
 
   const selected = useMemo(
     () => workflows.find((workflow) => workflow.id === selectedId),
@@ -94,7 +89,10 @@ export default function WorkflowsPage() {
       if (!res.ok) return;
       const data = await res.json();
       setRuns(data.runs || []);
-    } catch {}
+    } catch {
+    } finally {
+      setRunsLoading(false);
+    }
   }
 
   function handleField(field: FieldDefinition, value: string) {
@@ -116,9 +114,7 @@ export default function WorkflowsPage() {
         body: JSON.stringify({ workflowId: selected.id, input: formData }),
       });
       const data = await res.json().catch(() => null);
-      if (!res.ok) {
-        throw new Error(data?.error || `Workflow launch failed (${res.status})`);
-      }
+      if (!res.ok) throw new Error(data?.error || `Workflow launch failed (${res.status})`);
       router.push(`/workflows/${data.run.id}`);
     } catch (err: any) {
       setError(err.message);
@@ -129,29 +125,30 @@ export default function WorkflowsPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Workflows</h1>
-          <p className="text-sm text-gray-500 mt-1">
-            Predetermined multi-tool pipelines: discovery, web research, decision-maker enrichment, and qualification.
-          </p>
-        </div>
-        <button onClick={loadRuns} className="btn-outline text-xs">
-          Refresh runs
-        </button>
-      </div>
+      <PageHeader
+        title="Workflows"
+        description="Predetermined multi-tool pipelines for discovery, web research, decision-maker resolution, and qualification."
+        actions={
+          <button type="button" onClick={loadRuns} className="btn btn-secondary btn-sm">
+            <Icon.refresh size={14} />
+            Refresh runs
+          </button>
+        }
+      />
 
-      {error && (
-        <div className="p-4 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700">
-          {error}
-        </div>
-      )}
+      {error && <Notice tone="danger">{error}</Notice>}
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="card space-y-3">
-          <h2 className="text-sm font-semibold">Workflow Templates</h2>
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+        <div className="card space-y-3 p-4">
+          <div className="flex items-center justify-between px-1">
+            <h2 className="section-title">Templates</h2>
+            <span className="text-[11px] text-ink-muted">{workflows.length}</span>
+          </div>
           {loading ? (
-            <div className="text-sm text-gray-400 py-8 text-center">Loading templates...</div>
+            <div className="space-y-2">
+              <Skeleton className="h-20 w-full" />
+              <Skeleton className="h-20 w-full" />
+            </div>
           ) : (
             <div className="space-y-2">
               {workflows.map((workflow) => {
@@ -164,17 +161,24 @@ export default function WorkflowsPage() {
                       setSelectedId(workflow.id);
                       setError(null);
                     }}
-                    className={`w-full text-left p-3 rounded-lg border transition-colors ${
-                      active ? "border-[var(--accent)] bg-[var(--accent-bg)]" : "hover:bg-gray-50"
+                    aria-pressed={active}
+                    className={`w-full rounded-xl border p-3 text-left transition-all duration-150 ${
+                      active
+                        ? "border-brand-border bg-brand-subtle"
+                        : "border-[var(--border)] hover:border-[var(--border-strong)] hover:bg-[var(--surface-2)]"
                     }`}
-                    style={!active ? { borderColor: "var(--border)" } : undefined}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-sm font-semibold">{workflow.name}</span>
-                      <span className="text-[10px] uppercase tracking-wider text-gray-500">{workflow.category}</span>
+                      <span className={`text-[13px] font-semibold ${active ? "text-brand" : "text-ink"}`}>
+                        {workflow.name}
+                      </span>
+                      <span className="badge badge-neutral">{workflow.category}</span>
                     </div>
-                    <p className="text-xs text-gray-600 mt-1 leading-relaxed">{workflow.shortDescription}</p>
-                    <div className="text-[11px] text-gray-400 mt-2">{workflow.steps.length} steps</div>
+                    <p className="mt-1.5 text-[11px] leading-4 text-ink-secondary">{workflow.shortDescription}</p>
+                    <div className="mt-2 flex items-center gap-1 text-[11px] text-ink-muted">
+                      <Icon.workflow size={12} />
+                      {workflow.steps.length} steps
+                    </div>
                   </button>
                 );
               })}
@@ -182,33 +186,35 @@ export default function WorkflowsPage() {
           )}
         </div>
 
-        <div className="card lg:col-span-2 space-y-5">
+        <div className="card space-y-5 lg:col-span-2">
           {selected ? (
             <>
               <div>
-                <div className="flex items-center gap-2">
-                  <h2 className="text-lg font-semibold">{selected.name}</h2>
-                  <span className="badge-teal text-[11px]">{selected.category}</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-[17px] font-semibold tracking-tight text-ink">{selected.name}</h2>
+                  <span className="badge badge-success">{selected.category}</span>
                 </div>
-                <p className="text-sm text-gray-600 mt-2 leading-relaxed">{selected.description}</p>
+                <p className="mt-1.5 text-sm leading-6 text-ink-secondary">{selected.description}</p>
               </div>
 
-              <div className="p-3 rounded-lg bg-[#f7f7f5] border text-xs text-gray-600" style={{ borderColor: "var(--border)" }}>
-                <div className="font-semibold text-gray-800 mb-2">Pipeline</div>
-                <ol className="space-y-2">
+              <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-4">
+                <div className="eyebrow mb-3">Pipeline</div>
+                <ol className="space-y-3">
                   {selected.steps.map((step, index) => (
-                    <li key={step.key} className="flex items-start gap-2">
-                      <span className="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white border text-[10px] font-semibold" style={{ borderColor: "var(--border)" }}>
+                    <li key={step.key} className="flex items-start gap-3">
+                      <span className="mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-[var(--border)] bg-surface text-[11px] font-semibold text-ink-secondary">
                         {index + 1}
                       </span>
-                      <div>
-                        <div className="font-medium text-gray-800">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2 text-[13px] font-medium text-ink">
                           {step.label}
-                          <span className="ml-2 text-[10px] font-mono text-gray-400">
+                          <span className="rounded bg-surface px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
                             {step.providerId && step.toolId ? `${step.providerId}:${step.toolId}` : step.type}
                           </span>
                         </div>
-                        {step.description && <div className="text-[11px] text-gray-500 mt-0.5">{step.description}</div>}
+                        {step.description && (
+                          <div className="mt-0.5 text-[11px] leading-4 text-ink-muted">{step.description}</div>
+                        )}
                       </div>
                     </li>
                   ))}
@@ -216,19 +222,22 @@ export default function WorkflowsPage() {
               </div>
 
               <form onSubmit={handleLaunch} className="space-y-4">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   {selected.fields.map((field) => (
-                    <div key={field.name} className={field.type === "select" && field.options && field.options.length > 8 ? "sm:col-span-2" : ""}>
-                      <label className="block text-xs font-semibold mb-1 text-gray-700">
+                    <div
+                      key={field.name}
+                      className={field.type === "select" && field.options && field.options.length > 8 ? "sm:col-span-2" : ""}
+                    >
+                      <label className="label" htmlFor={`wf-${field.name}`}>
                         {field.label}
-                        {field.required && <span className="text-red-500 ml-0.5">*</span>}
+                        {field.required && <span className="ml-0.5 text-[var(--danger)]">*</span>}
                       </label>
                       {field.type === "select" && field.options ? (
                         <select
+                          id={`wf-${field.name}`}
                           value={formData[field.name] ?? ""}
                           onChange={(e) => handleField(field, e.target.value)}
-                          className="w-full border rounded-md px-3 py-2 text-sm bg-white"
-                          style={{ borderColor: "var(--border)" }}
+                          className="select"
                         >
                           {field.options.map((option) => (
                             <option key={option.value} value={option.value}>
@@ -238,91 +247,102 @@ export default function WorkflowsPage() {
                         </select>
                       ) : (
                         <input
+                          id={`wf-${field.name}`}
                           type={field.type === "number" ? "number" : "text"}
                           value={formData[field.name] ?? ""}
                           onChange={(e) => handleField(field, e.target.value)}
                           placeholder={field.placeholder}
                           required={field.required}
-                          className="w-full border rounded-md px-3 py-2 text-sm bg-white"
-                          style={{ borderColor: "var(--border)" }}
+                          className="input"
                         />
                       )}
-                      {field.helperText && (
-                        <p className="text-[11px] text-gray-400 mt-1 leading-relaxed">{field.helperText}</p>
-                      )}
+                      {field.helperText && <p className="help">{field.helperText}</p>}
                     </div>
                   ))}
                 </div>
 
-                <div className="p-3 rounded bg-amber-50 border border-amber-200 text-xs text-amber-800">
-                  {selected.estimatedCostNote}
-                </div>
+                <Notice tone="warn">{selected.estimatedCostNote}</Notice>
 
                 <div className="flex items-center justify-end">
-                  <button type="submit" disabled={submitting} className="btn-primary disabled:opacity-50">
+                  <button type="submit" disabled={submitting} className="btn btn-primary">
+                    {submitting ? <Spinner size={14} /> : <Icon.play size={14} />}
                     {submitting ? "Starting workflow..." : "Run workflow"}
                   </button>
                 </div>
               </form>
             </>
           ) : (
-            <div className="py-16 text-center text-sm text-gray-400">Select a workflow template to configure it.</div>
+            <EmptyState
+              icon={<Icon.workflow size={18} />}
+              title="Select a template"
+              description="Choose a workflow template to configure inputs and launch it."
+            />
           )}
         </div>
       </div>
 
       <div className="card overflow-hidden p-0">
-        <div className="p-4 border-b bg-[#f7f7f5] flex items-center justify-between" style={{ borderColor: "var(--border)" }}>
-          <h2 className="text-sm font-semibold">Recent Workflow Runs</h2>
-          <span className="text-xs text-gray-400">{runs.length} run(s)</span>
+        <div className="card-header">
+          <h2 className="section-title">Recent workflow runs</h2>
+          <span className="text-xs text-ink-muted">{runs.length} run(s)</span>
         </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm border-collapse">
+        <div className="table-wrap">
+          <table className="table">
             <thead>
-              <tr className="border-b bg-white text-xs font-semibold text-gray-600" style={{ borderColor: "var(--border)" }}>
-                <th className="py-3 px-4">Run</th>
-                <th className="py-3 px-4">Workflow</th>
-                <th className="py-3 px-4">Status</th>
-                <th className="py-3 px-4">Progress</th>
-                <th className="py-3 px-4">Current Step</th>
-                <th className="py-3 px-4">Created</th>
-                <th className="py-3 px-4 text-right">Action</th>
+              <tr>
+                <th>Run</th>
+                <th>Workflow</th>
+                <th>Status</th>
+                <th>Progress</th>
+                <th>Current step</th>
+                <th>Created</th>
+                <th className="text-right">Action</th>
               </tr>
             </thead>
             <tbody>
-              {runs.length === 0 ? (
+              {runsLoading ? (
                 <tr>
-                  <td colSpan={7} className="text-center py-10 text-gray-400">
-                    No workflow runs yet. Configure a template above to start one.
+                  <td colSpan={7}>
+                    <Skeleton className="h-8 w-full" />
+                  </td>
+                </tr>
+              ) : runs.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="table-empty">
+                    <EmptyState
+                      icon={<Icon.workflow size={18} />}
+                      title="No workflow runs yet"
+                      description="Configure a template above to start your first end-to-end run."
+                    />
                   </td>
                 </tr>
               ) : (
                 runs.map((run) => (
-                  <tr key={run.id} className="border-b hover:bg-gray-50/50" style={{ borderColor: "var(--border)" }}>
-                    <td className="py-3 px-4 font-mono text-xs text-[var(--accent)]">{run.id.slice(0, 8)}...</td>
-                    <td className="py-3 px-4 font-medium">{run.workflow_name}</td>
-                    <td className="py-3 px-4">
-                      <span className={`text-xs px-2 py-0.5 rounded-full border capitalize ${statusClass(run.status)}`}>
-                        {run.status}
-                      </span>
+                  <tr key={run.id}>
+                    <td className="font-mono text-xs font-semibold text-brand">{run.id.slice(0, 8)}</td>
+                    <td className="font-medium text-ink">{run.workflow_name}</td>
+                    <td>
+                      <StatusBadge status={run.status} />
                     </td>
-                    <td className="py-3 px-4 text-xs text-gray-600">
+                    <td className="tabular-nums text-xs text-ink-secondary">
                       {run.steps_done ?? 0} / {run.step_count ?? 0}
                     </td>
-                    <td className="py-3 px-4 text-xs text-gray-600">
+                    <td className="text-xs">
                       {run.status === "failed" && run.error ? (
-                        <span className="text-red-600" title={run.error}>Failed</span>
+                        <span className="font-medium text-[var(--danger)]" title={run.error}>
+                          Failed
+                        </span>
                       ) : (
                         run.current_step_label || "—"
                       )}
                     </td>
-                    <td className="py-3 px-4 text-xs text-gray-400">
+                    <td className="whitespace-nowrap text-xs text-ink-muted">
                       {new Date(run.created_at).toLocaleString()}
                     </td>
-                    <td className="py-3 px-4 text-right">
-                      <Link href={`/workflows/${run.id}`} className="text-xs font-semibold text-[var(--accent)] hover:underline">
+                    <td className="text-right">
+                      <a href={`/workflows/${run.id}`} className="text-xs font-semibold text-brand hover:underline">
                         Inspect →
-                      </Link>
+                      </a>
                     </td>
                   </tr>
                 ))

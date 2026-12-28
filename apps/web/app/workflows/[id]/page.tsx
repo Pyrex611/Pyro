@@ -3,6 +3,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
+import { StatusBadge } from "@/components/badge";
+import { Icon } from "@/components/icons";
+import { EmptyState, Notice, ProgressBar, Skeleton, Spinner, StatCard } from "@/components/ui";
 
 interface WorkflowRunDetail {
   run: {
@@ -41,15 +44,6 @@ interface WorkflowRunDetail {
   }>;
 }
 
-function statusClass(status: string): string {
-  if (status === "succeeded") return "bg-emerald-50 text-emerald-700 border-emerald-200";
-  if (status === "failed") return "bg-red-50 text-red-700 border-red-200";
-  if (status === "waiting") return "bg-amber-50 text-amber-800 border-amber-200";
-  if (status === "running") return "bg-blue-50 text-blue-700 border-blue-200";
-  if (status === "skipped") return "bg-gray-100 text-gray-600 border-gray-200";
-  return "bg-gray-100 text-gray-600 border-gray-200";
-}
-
 const OUTPUT_LABELS: Record<string, string> = {
   recordsFound: "Records found",
   recordsDeduped: "Canonical leads",
@@ -71,7 +65,7 @@ function OutputGrid({ output }: { output: Record<string, any> }) {
   if (!output || Object.keys(output).length === 0) return null;
   if (output.skipped) {
     return (
-      <div className="text-xs text-gray-500 italic">
+      <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2 text-xs italic text-ink-muted">
         Skipped: {String(output.reason || "not applicable")}
       </div>
     );
@@ -84,19 +78,25 @@ function OutputGrid({ output }: { output: Record<string, any> }) {
   if (!entries.length) return null;
 
   return (
-    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
       {entries.map(([key, value]) => (
-        <div key={key} className="rounded-md bg-white border px-3 py-2" style={{ borderColor: "var(--border)" }}>
-          <div className="text-[10px] uppercase tracking-wider text-gray-400 break-words">
-            {OUTPUT_LABELS[key] || key}
-          </div>
-          <div className="text-sm font-semibold mt-0.5">
+        <div key={key} className="rounded-lg border border-[var(--border)] bg-surface px-3 py-2">
+          <div className="eyebrow break-words !text-[10px]">{OUTPUT_LABELS[key] || key}</div>
+          <div className="mt-0.5 text-sm font-semibold text-ink">
             {typeof value === "boolean" ? (value ? "Yes" : "No") : String(value)}
           </div>
         </div>
       ))}
     </div>
   );
+}
+
+function stepStatusClasses(status: string): string {
+  if (status === "succeeded") return "border-[var(--success-border)] bg-[var(--success-bg)] text-[var(--success)]";
+  if (status === "failed") return "border-[var(--danger-border)] bg-[var(--danger-bg)] text-[var(--danger)]";
+  if (status === "running") return "border-[var(--info-border)] bg-[var(--info-bg)] text-[var(--info)]";
+  if (status === "waiting") return "border-[var(--warn-border)] bg-[var(--warn-bg)] text-[var(--warn)]";
+  return "border-[var(--border)] bg-[var(--surface-3)] text-ink-muted";
 }
 
 export default function WorkflowRunPage() {
@@ -155,15 +155,28 @@ export default function WorkflowRunPage() {
   }, [active, advance]);
 
   if (loading) {
-    return <div className="text-sm text-gray-400 py-16 text-center">Loading workflow run...</div>;
+    return (
+      <div className="space-y-5">
+        <Skeleton className="h-10 w-64" />
+        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+          {Array.from({ length: 4 }).map((_, idx) => (
+            <Skeleton key={idx} className="h-24 w-full" />
+          ))}
+        </div>
+        <Skeleton className="h-40 w-full" />
+      </div>
+    );
   }
 
   if (!detail) {
     return (
-      <div className="card max-w-lg mx-auto text-center py-12 space-y-4">
-        <h2 className="text-xl font-bold">Workflow Run Not Found</h2>
-        {error && <p className="text-sm text-red-600">{error}</p>}
-        <Link href="/workflows" className="btn-primary inline-flex">← Back to Workflows</Link>
+      <div className="card mx-auto max-w-lg space-y-4 py-12 text-center">
+        <h2 className="text-lg font-semibold text-ink">Workflow run not found</h2>
+        {error && <p className="text-sm text-[var(--danger)]">{error}</p>}
+        <Link href="/workflows" className="btn btn-primary btn-sm inline-flex">
+          <Icon.arrowLeft size={14} />
+          Back to workflows
+        </Link>
       </div>
     );
   }
@@ -171,138 +184,162 @@ export default function WorkflowRunPage() {
   const { run, steps } = detail;
   const leadCount = run.context?.leadIds?.length ?? 0;
   const domainCount = run.context?.domains?.length ?? 0;
+  const totalSteps = run.step_count ?? steps.length;
+  const doneSteps = run.steps_done ?? 0;
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <Link href="/workflows" className="text-xs text-gray-500 hover:underline">← Workflows</Link>
+      <div className="space-y-3">
+        <Link
+          href="/workflows"
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted hover:text-ink"
+        >
+          <Icon.arrowLeft size={14} />
+          Workflows
+        </Link>
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="min-w-0">
+            <h1 className="page-title">{run.workflow_name}</h1>
+            <div className="mt-1 font-mono text-[11px] text-ink-muted">Run {run.id}</div>
           </div>
-          <h1 className="text-2xl font-bold tracking-tight mt-1">{run.workflow_name}</h1>
-          <div className="text-xs text-gray-400 font-mono mt-1">Run {run.id}</div>
-        </div>
-        <div className="flex items-center gap-2">
-          <span className={`text-xs px-2.5 py-1 rounded-full border capitalize font-semibold ${statusClass(run.status)}`}>
-            {run.status}
-          </span>
-          <button onClick={load} className="btn-outline text-xs">Refresh</button>
-          {active && (
-            <button onClick={advance} disabled={advancing} className="btn-primary text-xs disabled:opacity-50">
-              {advancing ? "Advancing..." : "Advance now"}
+          <div className="flex flex-wrap items-center gap-2">
+            <StatusBadge status={run.status} />
+            <button type="button" onClick={load} className="btn btn-secondary btn-sm">
+              <Icon.refresh size={14} />
+              Refresh
             </button>
-          )}
+            {active && (
+              <button type="button" onClick={advance} disabled={advancing} className="btn btn-primary btn-sm">
+                {advancing ? <Spinner size={13} /> : <Icon.play size={13} />}
+                {advancing ? "Advancing..." : "Advance now"}
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
-      {error && (
-        <div className="p-4 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700">{error}</div>
-      )}
+      {error && <Notice tone="danger">{error}</Notice>}
       {run.error && (
-        <div className="p-4 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700">
-          <span className="font-semibold">Workflow failed:</span> {run.error}
-        </div>
+        <Notice tone="danger">
+          <b>Workflow failed:</b> {run.error}
+        </Notice>
       )}
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="card">
-          <div className="text-xs font-semibold uppercase tracking-wider text-gray-400">Progress</div>
-          <div className="text-2xl font-bold mt-2">{run.steps_done ?? 0} / {run.step_count ?? steps.length}</div>
-          <div className="text-xs text-gray-500 mt-1">{run.current_step_label || (active ? "Working..." : "Complete")}</div>
-        </div>
-        <div className="card">
-          <div className="text-xs font-semibold uppercase tracking-wider text-gray-400">Leads Touched</div>
-          <div className="text-2xl font-bold mt-2">{leadCount}</div>
-          <div className="text-xs text-gray-500 mt-1">Canonical lead records</div>
-        </div>
-        <div className="card">
-          <div className="text-xs font-semibold uppercase tracking-wider text-gray-400">Domains Found</div>
-          <div className="text-2xl font-bold mt-2">{domainCount}</div>
-          <div className="text-xs text-gray-500 mt-1">Unique clinic domains</div>
-        </div>
-        <div className="card">
-          <div className="text-xs font-semibold uppercase tracking-wider text-gray-400">Started</div>
-          <div className="text-sm font-semibold mt-2">
-            {run.started_at ? new Date(run.started_at).toLocaleString() : "Not started"}
-          </div>
-          <div className="text-xs text-gray-500 mt-1">
-            {run.finished_at ? `Finished ${new Date(run.finished_at).toLocaleString()}` : "In progress"}
-          </div>
-        </div>
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <StatCard
+          label="Progress"
+          value={`${doneSteps} / ${totalSteps}`}
+          hint={run.current_step_label || (active ? "Working..." : "Complete")}
+          icon={<Icon.workflow size={17} />}
+          tone="accent"
+        />
+        <StatCard label="Leads touched" value={leadCount} hint="Canonical lead records" icon={<Icon.target size={17} />} />
+        <StatCard label="Domains found" value={domainCount} hint="Unique clinic domains" icon={<Icon.globe size={17} />} />
+        <StatCard
+          label="Started"
+          value={
+            <span className="text-sm font-semibold">
+              {run.started_at ? new Date(run.started_at).toLocaleString() : "Not started"}
+            </span>
+          }
+          hint={run.finished_at ? `Finished ${new Date(run.finished_at).toLocaleString()}` : "In progress"}
+          icon={<Icon.clock size={17} />}
+        />
       </div>
 
-      <div className="card space-y-2">
-        <h2 className="text-sm font-semibold">Workflow Input</h2>
-        <div className="flex flex-wrap gap-2">
+      <div className="card space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="section-title">Overall progress</h2>
+          <span className="text-xs text-ink-muted">
+            {totalSteps > 0 ? Math.min(100, Math.round((doneSteps / totalSteps) * 100)) : 0}%
+          </span>
+        </div>
+        <ProgressBar value={doneSteps} total={totalSteps} />
+        <div className="flex flex-wrap gap-2 pt-1">
           {Object.entries(run.input || {}).map(([key, value]) => (
-            <span key={key} className="text-xs rounded-full bg-[#f7f7f5] border px-2.5 py-1 text-gray-600" style={{ borderColor: "var(--border)" }}>
-              <span className="text-gray-400">{key}:</span> {String(value ?? "—")}
+            <span
+              key={key}
+              className="rounded-full border border-[var(--border)] bg-[var(--surface-2)] px-2.5 py-1 text-xs text-ink-secondary"
+            >
+              <span className="text-ink-muted">{key}:</span> {String(value ?? "—")}
             </span>
           ))}
         </div>
       </div>
 
       <div className="space-y-3">
-        <h2 className="text-sm font-semibold">Steps</h2>
-        {steps.map((step) => (
-          <div key={step.id} className="card space-y-3">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="flex items-start gap-3">
-                <span className={`mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-xs font-semibold ${statusClass(step.status)}`}>
-                  {step.step_index + 1}
-                </span>
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="text-sm font-semibold">{step.label}</h3>
-                    <span className={`text-[11px] px-2 py-0.5 rounded-full border capitalize ${statusClass(step.status)}`}>
-                      {step.status}
-                    </span>
-                    <span className="text-[11px] font-mono text-gray-400">
-                      {step.provider_id && step.tool_id ? `${step.provider_id}:${step.tool_id}` : step.step_type}
-                    </span>
+        <h2 className="section-title">Steps</h2>
+        {steps.length === 0 ? (
+          <div className="card">
+            <EmptyState icon={<Icon.workflow size={18} />} title="No steps recorded" />
+          </div>
+        ) : (
+          steps.map((step) => (
+            <div key={step.id} className="card space-y-3">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="flex items-start gap-3">
+                  <span
+                    className={`mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border text-xs font-semibold ${stepStatusClasses(
+                      step.status
+                    )}`}
+                  >
+                    {step.status === "succeeded" ? (
+                      <Icon.check size={14} />
+                    ) : step.status === "failed" ? (
+                      <Icon.x size={14} />
+                    ) : (
+                      step.step_index + 1
+                    )}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-sm font-semibold text-ink">{step.label}</h3>
+                      <StatusBadge status={step.status} />
+                      <span className="rounded bg-[var(--surface-3)] px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
+                        {step.provider_id && step.tool_id ? `${step.provider_id}:${step.tool_id}` : step.step_type}
+                      </span>
+                    </div>
+                    {step.description && <p className="mt-1 text-xs text-ink-muted">{step.description}</p>}
                   </div>
-                  {step.description && <p className="text-xs text-gray-500 mt-1">{step.description}</p>}
+                </div>
+                <div className="flex items-center gap-3 text-xs">
+                  {step.run_id && (
+                    <Link href={`/runs/${step.run_id}`} className="font-semibold text-brand hover:underline">
+                      Inspect run →
+                    </Link>
+                  )}
+                  {step.apify_run_id && (
+                    <a
+                      href={`https://console.apify.com/view/runs/${step.apify_run_id}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 font-semibold text-brand hover:underline"
+                    >
+                      Apify console
+                      <Icon.external size={12} />
+                    </a>
+                  )}
                 </div>
               </div>
-              <div className="flex items-center gap-3 text-xs">
-                {step.run_id && (
-                  <Link href={`/runs/${step.run_id}`} className="text-[var(--accent)] font-semibold hover:underline">
-                    Inspect run →
-                  </Link>
-                )}
-                {step.apify_run_id && (
-                  <a
-                    href={`https://console.apify.com/view/runs/${step.apify_run_id}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-[var(--accent)] font-semibold hover:underline"
-                  >
-                    Apify console ↗
-                  </a>
-                )}
+
+              {step.error && <Notice tone="danger">{step.error}</Notice>}
+
+              <OutputGrid output={step.output || {}} />
+
+              <div className="flex flex-wrap gap-4 text-[11px] text-ink-muted">
+                {step.started_at && <span>Started {new Date(step.started_at).toLocaleString()}</span>}
+                {step.finished_at && <span>Finished {new Date(step.finished_at).toLocaleString()}</span>}
+                {step.apify_run_id && <span className="font-mono">Apify run {step.apify_run_id}</span>}
               </div>
             </div>
-
-            {step.error && (
-              <div className="p-3 rounded bg-red-50 border border-red-200 text-xs text-red-700">
-                {step.error}
-              </div>
-            )}
-
-            <OutputGrid output={step.output || {}} />
-
-            <div className="flex flex-wrap gap-4 text-[11px] text-gray-400">
-              {step.started_at && <span>Started {new Date(step.started_at).toLocaleString()}</span>}
-              {step.finished_at && <span>Finished {new Date(step.finished_at).toLocaleString()}</span>}
-              {step.apify_run_id && <span className="font-mono">Apify run {step.apify_run_id}</span>}
-            </div>
-          </div>
-        ))}
+          ))
+        )}
       </div>
 
-      <div className="text-xs text-gray-400">
-        Active workflows advance automatically when an Apify webhook arrives; this screen also advances waiting steps every few seconds while open.
-      </div>
+      <p className="text-xs leading-5 text-ink-muted">
+        Active workflows advance automatically when an Apify webhook arrives; this screen also advances waiting steps
+        every few seconds while open.
+      </p>
     </div>
   );
 }

@@ -1,5 +1,7 @@
 "use client";
 
+import { Icon } from "./icons";
+
 interface DynamicIslandProps {
   view: "companies" | "personnel";
   onViewChange: (view: "companies" | "personnel") => void;
@@ -15,55 +17,57 @@ export function DynamicIsland({
   personnelCount,
   className = "",
 }: DynamicIslandProps) {
-  return (
-    <div className={`flex justify-center items-center w-full my-3 ${className}`}>
-      <div
-        className="inline-flex items-center p-1.5 rounded-full bg-white border shadow-md gap-1 select-none transition-all"
-        style={{ borderColor: "var(--border)" }}
-      >
-        <button
-          type="button"
-          onClick={() => onViewChange("companies")}
-          className={`flex items-center gap-2 px-5 py-2 rounded-full text-xs font-bold transition-all duration-150 ${
-            view === "companies"
-              ? "bg-[#0f6e56] text-white shadow-sm"
-              : "text-gray-600 hover:text-gray-900 hover:bg-gray-100/60"
-          }`}
-        >
-          <span>🏢</span>
-          <span>Practices & Clinics</span>
-          {companiesCount !== undefined && (
-            <span
-              className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                view === "companies" ? "bg-white/20 text-white" : "bg-gray-100 text-gray-700"
-              }`}
-            >
-              {companiesCount}
-            </span>
-          )}
-        </button>
+  const options = [
+    {
+      id: "companies" as const,
+      label: "Practices & Clinics",
+      icon: <Icon.building size={15} />,
+      count: companiesCount,
+    },
+    {
+      id: "personnel" as const,
+      label: "Doctors & Personnel",
+      icon: <Icon.user size={15} />,
+      count: personnelCount,
+    },
+  ];
 
-        <button
-          type="button"
-          onClick={() => onViewChange("personnel")}
-          className={`flex items-center gap-2 px-5 py-2 rounded-full text-xs font-bold transition-all duration-150 ${
-            view === "personnel"
-              ? "bg-[#0f6e56] text-white shadow-sm"
-              : "text-gray-600 hover:text-gray-900 hover:bg-gray-100/60"
-          }`}
-        >
-          <span>👤</span>
-          <span>Doctors & Personnel</span>
-          {personnelCount !== undefined && (
-            <span
-              className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                view === "personnel" ? "bg-white/20 text-white" : "bg-gray-100 text-gray-700"
+  return (
+    <div className={`flex justify-center ${className}`}>
+      <div
+        role="tablist"
+        aria-label="Leads view"
+        className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface-3)] p-1"
+      >
+        {options.map((option) => {
+          const active = view === option.id;
+          return (
+            <button
+              key={option.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => onViewChange(option.id)}
+              className={`inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-all duration-150 ${
+                active
+                  ? "bg-surface text-brand shadow-[var(--shadow-xs)]"
+                  : "text-ink-muted hover:text-ink"
               }`}
             >
-              {personnelCount}
-            </span>
-          )}
-        </button>
+              {option.icon}
+              <span>{option.label}</span>
+              {option.count !== undefined && (
+                <span
+                  className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold leading-none ${
+                    active ? "bg-brand-subtle text-brand" : "bg-[var(--surface)] text-ink-muted"
+                  }`}
+                >
+                  {option.count}
+                </span>
+              )}
+            </button>
+          );
+        })}
       </div>
     </div>
   );

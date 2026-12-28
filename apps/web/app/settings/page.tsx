@@ -1,8 +1,25 @@
 export const dynamic = "force-dynamic";
 
-import { isNeonConfigured, isApifyConfigured, isMoltsetsConfigured } from "@/lib/config";
+import {
+  config,
+  isNeonConfigured,
+  isApifyConfigured,
+  isMoltsetsConfigured,
+} from "@/lib/config";
 import { getDbPool } from "@/lib/db";
+import { getBudgetCaps } from "@/lib/budget";
 import { getMoltsetsAccountUsage, getMoltsetsBilling } from "@/lib/providers/moltsets";
+import { Icon } from "@/components/icons";
+import { PageHeader } from "@/components/ui";
+
+function StatusPill({ ok, okLabel, missingLabel }: { ok: boolean; okLabel: string; missingLabel: string }) {
+  return (
+    <span className={`badge ${ok ? "badge-success" : "badge-neutral"}`}>
+      <span className="badge-dot" />
+      {ok ? okLabel : missingLabel}
+    </span>
+  );
+}
 
 export default async function SettingsPage() {
   let dbStatus = "Disconnected";
@@ -10,112 +27,204 @@ export default async function SettingsPage() {
     try {
       const pool = getDbPool();
       await pool.query("SELECT 1");
-      dbStatus = "Connected (Neon Serverless Postgres)";
+      dbStatus = "Connected";
     } catch (e: any) {
-      dbStatus = `Connection Error: ${e.message}`;
+      dbStatus = `Connection error: ${e.message}`;
     }
   }
-
+  const dbOk = dbStatus === "Connected";
   const apifyOk = isApifyConfigured();
   const moltsetsOk = isMoltsetsConfigured();
 
-  // Fetch real-time MoltSets telemetry if key is present
+  let caps: Record<string, number> = {};
+  let capsError: string | null = null;
+  try {
+    caps = getBudgetCaps();
+  } catch (err: any) {
+    capsError = err.message;
+  }
+  const capEntries = Object.entries(caps);
+
   let moltsetsTelemetry: any = null;
   let moltsetsBilling: any = null;
   if (moltsetsOk) {
-    moltsetsTelemetry = await getMoltsetsAccountUsage();
-    moltsetsBilling = await getMoltsetsBilling();
+    [moltsetsTelemetry, moltsetsBilling] = await Promise.all([
+      getMoltsetsAccountUsage(),
+      getMoltsetsBilling(),
+    ]);
   }
 
+  const runtimeChecks = [
+    {
+      label: "Webhook secret",
+      description: "PYRO_WEBHOOK_SECRET authenticates Apify callbacks",
+      ok: Boolean(config.webhookSecret),
+    },
+    {
+      label: "Public URL",
+      description: "PYRO_PUBLIC_URL registers completion webhooks with Apify",
+      ok: Boolean(config.publicUrl),
+    },
+    {
+      label: "Midas export",
+      description: "MIDAS_EXPORT_URL enables direct lead dispatch",
+      ok: Boolean(config.midasExportUrl),
+    },
+    {
+      label: "CRM export",
+      description: "CRM_EXPORT_URL enables generic CRM dispatch",
+      ok: Boolean(config.crmExportUrl),
+    },
+  ];
+
   return (
-    <div className="space-y-6 max-w-4xl">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight">Platform Settings</h1>
-        <p className="text-sm text-gray-500">
-          Environment configuration, provider API quotas, and database telemetry.
-        </p>
-      </div>
+    <div className="space-y-6">
+      <PageHeader
+        title="Settings"
+        description="Environment configuration, provider connections, and budget guard rails. Secrets are never displayed."
+      />
 
-      {/* Database Status */}
-      <div className="card space-y-4">
-        <h2 className="text-base font-semibold">Database Engine</h2>
-        <div className="grid grid-cols-2 gap-4 text-sm">
-          <div>
-            <div className="text-xs text-gray-400">Backend Provider</div>
-            <div className="font-medium mt-1">Neon Serverless Postgres</div>
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <section className="card space-y-4">
+          <div className="flex items-center gap-2">
+            <Icon.database size={16} className="text-brand" />
+            <h2 className="section-title">Database</h2>
           </div>
-          <div>
-            <div className="text-xs text-gray-400">Connection Health</div>
-            <div className="font-medium mt-1 flex items-center gap-2">
-              <span className={`w-2.5 h-2.5 rounded-full ${dbStatus.startsWith("Connected") ? "bg-emerald-500" : "bg-red-500"}`}></span>
-              {dbStatus}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Provider Containers */}
-      <div className="card space-y-4">
-        <h2 className="text-base font-semibold">Provider Containers & API Integrations</h2>
-        <div className="divide-y divide-gray-100 text-sm">
-          {/* Apify */}
-          <div className="py-3 flex items-center justify-between">
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-3">
             <div>
-              <div className="font-medium">Apify Scraping Hub</div>
-              <div className="text-xs text-gray-400">Google Maps actors, website content crawlers, and proxy network</div>
+              <div className="text-[13px] font-medium text-ink">Neon Serverless Postgres</div>
+              <div className="mt-0.5 text-[11px] text-ink-muted">
+                {dbOk ? "Connection healthy" : isNeonConfigured() ? dbStatus : "DATABASE_URL is not set"}
+              </div>
             </div>
-            <span className={`text-xs px-2.5 py-1 rounded-full font-medium ${apifyOk ? "bg-[#e6f2ee] text-[#0f6e56]" : "bg-gray-100 text-gray-500"}`}>
-              {apifyOk ? "✓ APIFY_TOKEN Active" : "Missing APIFY_TOKEN"}
-            </span>
+            <StatusPill ok={dbOk} okLabel="Connected" missingLabel="Disconnected" />
+          </div>
+        </section>
+
+        <section className="card space-y-4">
+          <div className="flex items-center gap-2">
+            <Icon.settings size={16} className="text-brand" />
+            <h2 className="section-title">Runtime guard rails</h2>
+          </div>
+          <div className="divide-y divide-[var(--border)]">
+            {runtimeChecks.map((check) => (
+              <div key={check.label} className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0">
+                <div>
+                  <div className="text-[13px] font-medium text-ink">{check.label}</div>
+                  <div className="mt-0.5 text-[11px] text-ink-muted">{check.description}</div>
+                </div>
+                <StatusPill ok={check.ok} okLabel="Configured" missingLabel="Not set" />
+              </div>
+            ))}
+          </div>
+        </section>
+      </div>
+
+      <section className="card space-y-4">
+        <div className="flex items-center gap-2">
+          <Icon.plug size={16} className="text-brand" />
+          <h2 className="section-title">Provider integrations</h2>
+        </div>
+        <div className="divide-y divide-[var(--border)]">
+          <div className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0">
+            <div>
+              <div className="text-[13px] font-medium text-ink">Apify Scraping Hub</div>
+              <div className="mt-0.5 text-[11px] text-ink-muted">
+                Actors for Google Maps, website crawls, SERP leads, ads, and jobs
+              </div>
+            </div>
+            <StatusPill ok={apifyOk} okLabel="APIFY_TOKEN active" missingLabel="Missing APIFY_TOKEN" />
           </div>
 
-          {/* MoltSets */}
-          <div className="py-3 space-y-2">
-            <div className="flex items-center justify-between">
+          <div className="space-y-3 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <div className="font-medium">MoltSets Contact API</div>
-                <div className="text-xs text-gray-400">12 tools wired: search, reverse lookups, LinkedIn/email resolution, name+domain finders</div>
+                <div className="text-[13px] font-medium text-ink">MoltSets Contact API</div>
+                <div className="mt-0.5 text-[11px] text-ink-muted">
+                  Search, reverse lookups, and contact resolution tools
+                </div>
               </div>
-              <span className={`text-xs px-2.5 py-1 rounded-full font-medium ${moltsetsOk ? "bg-[#e6f2ee] text-[#0f6e56]" : "bg-gray-100 text-gray-500"}`}>
-                {moltsetsOk ? "✓ MOLTSETS_API_KEY Active" : "Missing MOLTSETS_API_KEY"}
-              </span>
+              <StatusPill ok={moltsetsOk} okLabel="MOLTSETS_API_KEY active" missingLabel="Missing MOLTSETS_API_KEY" />
             </div>
 
             {moltsetsTelemetry?.active && (
-              <div className="p-3 rounded bg-gray-50 border text-xs text-gray-600 space-y-1">
-                <div className="font-medium text-gray-800">MoltSets Account Telemetry:</div>
-                {moltsetsTelemetry.tokensRemaining != null && (
-                  <div>Tokens Remaining: <b>{moltsetsTelemetry.tokensRemaining}</b></div>
-                )}
-                {moltsetsTelemetry.fairUse && (
-                  <div className="text-[11px] text-gray-500">
-                    Fair-Use 5h Records Remaining: <b>{moltsetsTelemetry.fairUse.records_remaining_5h ?? "Unlimited"}</b>
-                  </div>
-                )}
+              <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-3 text-xs text-ink-secondary">
+                <div className="mb-1 font-medium text-ink">Account telemetry</div>
+                <div className="flex flex-wrap gap-x-6 gap-y-1">
+                  {moltsetsTelemetry.tokensRemaining != null && (
+                    <span>
+                      Tokens remaining: <b className="text-ink">{moltsetsTelemetry.tokensRemaining}</b>
+                    </span>
+                  )}
+                  {moltsetsTelemetry.fairUse && (
+                    <span>
+                      Fair-use 5h records:{" "}
+                      <b className="text-ink">
+                        {moltsetsTelemetry.fairUse.records_remaining_5h ?? "Unlimited"}
+                      </b>
+                    </span>
+                  )}
+                </div>
               </div>
             )}
 
             {moltsetsBilling?.active && moltsetsBilling.billing && (
-              <div className="p-3 rounded bg-gray-50 border text-xs text-gray-600 space-y-1">
-                <div className="font-medium text-gray-800">MoltSets Billing:</div>
-                <div>
-                  Plan: <b>{moltsetsBilling.billing.plan ?? moltsetsBilling.billing.plan_name ?? "—"}</b>
-                  {" · "}
-                  Status: <b>{moltsetsBilling.billing.subscription_status ?? moltsetsBilling.billing.status ?? "—"}</b>
+              <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-3 text-xs text-ink-secondary">
+                <div className="mb-1 font-medium text-ink">Billing</div>
+                <div className="flex flex-wrap gap-x-6 gap-y-1">
+                  <span>
+                    Plan: <b className="text-ink">{moltsetsBilling.billing.plan ?? moltsetsBilling.billing.plan_name ?? "—"}</b>
+                  </span>
+                  <span>
+                    Status:{" "}
+                    <b className="text-ink">
+                      {moltsetsBilling.billing.subscription_status ?? moltsetsBilling.billing.status ?? "—"}
+                    </b>
+                  </span>
+                  {(moltsetsBilling.billing.credits_remaining ?? moltsetsBilling.billing.credit_balance) != null && (
+                    <span>
+                      Credits:{" "}
+                      <b className="text-ink">
+                        {moltsetsBilling.billing.credits_remaining ?? moltsetsBilling.billing.credit_balance}
+                      </b>
+                    </span>
+                  )}
                 </div>
-                {(moltsetsBilling.billing.credits_remaining ?? moltsetsBilling.billing.credit_balance) != null && (
-                  <div>Credit Balance: <b>{moltsetsBilling.billing.credits_remaining ?? moltsetsBilling.billing.credit_balance}</b></div>
-                )}
-                {(moltsetsBilling.billing.current_period_end ?? moltsetsBilling.billing.renews_at) && (
-                  <div className="text-[11px] text-gray-500">
-                    Renews: <b>{moltsetsBilling.billing.current_period_end ?? moltsetsBilling.billing.renews_at}</b>
-                  </div>
-                )}
               </div>
             )}
           </div>
         </div>
-      </div>
+      </section>
+
+      <section className="card space-y-3">
+        <div className="flex items-center gap-2">
+          <Icon.shield size={16} className="text-brand" />
+          <h2 className="section-title">Budget caps</h2>
+        </div>
+        {capsError ? (
+          <div className="notice notice-danger">
+            <Icon.alert size={16} className="mt-0.5 shrink-0" />
+            <span>{capsError}</span>
+          </div>
+        ) : capEntries.length === 0 ? (
+          <p className="text-xs leading-5 text-ink-muted">
+            No caps configured. Spend is tracked in the ledger without limits. Set <code className="rounded bg-[var(--surface-3)] px-1 py-0.5 font-mono text-[11px]">BUDGET_CAPS</code>{" "}
+            (for example <code className="rounded bg-[var(--surface-3)] px-1 py-0.5 font-mono text-[11px]">{'{"apify.items":5000,"moltsets.records":500}'}</code>) to enforce limits.
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {capEntries.map(([unit, cap]) => (
+              <div
+                key={unit}
+                className="flex items-center justify-between rounded-xl border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2.5"
+              >
+                <span className="font-mono text-xs text-ink-secondary">{unit}</span>
+                <span className="text-[13px] font-semibold text-ink">{cap}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
     </div>
   );
 }

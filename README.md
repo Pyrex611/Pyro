@@ -1,47 +1,166 @@
-# Lead platform
+# Pyro — PyrexxAI Lead Engine
 
-Platform-first lead sourcing for PyrexxAI. Every source is an independent adapter that can run alone (CLI) or under the platform.
+Platform-first healthcare lead acquisition for Midas and PyrexxAI. Pyro discovers clinics
+(NPPES, Apify, MoltSets), normalizes and deduplicates them into canonical leads, resolves
+decision-makers with field-level provenance, scores commercial fit, and exports auditable
+lead batches for outreach.
 
-## Run
-```
+## Quick start
+
+```bash
 npm install
-npm test            # unit + contract tests
-npm run typecheck
-npm run lead -- run echo --input '{"count":10}' --out ./out --max 8
+cp .env.example apps/web/.env.local   # fill in DATABASE_URL and provider keys
+npm run migrate                       # applies migrations/*.sql in order
+npm run dev                           # http://localhost:3000
 ```
-Output: `out/<runId>/echo.csv` (fixed header) and `echo.jsonl`.
+
+Useful commands:
+
+```bash
+npm test             # vitest unit + contract suite
+npm run typecheck    # tsc --noEmit
+npm run build        # production build (Next.js)
+npm run migrate      # idempotent ordered SQL migrations
+npm run seed         # optional local seed
+```
 
 ## Layout
-- `packages/core` — adapter contract, runner (budget guard, batching, cancel, partial flush), sinks (CSV, JSONL, Supabase), resolver v0, test kit.
-- `packages/cli` — `lead run <source>`.
-- `sources/echo` — reference adapter. Copy it to start a new source.
-- `supabase/migrations` — schema, RLS, private `runs` storage bucket.
 
-## Adding a source
-1. Copy `sources/echo`; set `manifest.id` (kebab-case, equals `record.source`).
-2. Implement `estimateCost` (declare cost units, e.g. `places.pro`) and `run` (async generator; check `ctx.signal`).
-3. Add `checkAdapterContract(adapter, sampleInput)` to its tests.
-4. Register it in `packages/cli/src/index.ts`.
+| Path | Purpose |
+| --- | --- |
+| `apps/web` | Next.js 14 dashboard and API routes (App Router) |
+| `apps/web/app` | Screens: Overview, Sources, Workflows, Runs, Leads, Suppression, Settings |
+| `apps/web/components` | Design system: app shell, icons, modals, badges, notices, tables |
+| `apps/web/lib/providers` | NPPES, Apify, and MoltSets clients with guard rails |
+| `apps/web/lib/workflows` | Workflow definitions and durable resumable runtime |
+| `apps/web/lib` | Budget ledger, exports, outcomes, field mappings, tool catalog |
+| `packages/core` | Domain types, dedupe, scoring, `NeonStore` ingestion, provenance, field discovery |
+| `packages/sources/gmaps` | Legacy self-hosted Google Maps adapter (optional) |
+| `migrations` | Ordered, idempotent PostgreSQL schema migrations |
+| `scripts` | Migration runner, seed, and legacy maintenance scripts |
+| `docs/PHASE0.md` | Security checklist for the legacy scraper deployment |
+
+## Architecture
+
+```
+Workflow / Source UI
+        │
+        ▼
+Workflow runtime (durable step state + PostgreSQL advisory locks, or direct run API)
+        │
+        ▼
+Provider adapters (typed tool catalog — unknown provider/tool fails closed)
+  NPPES (federal registry) │ Apify actors │ MoltSets (contacts) │ legacy GMaps
+        │
+        ▼
+raw_records (immutable) ──► NeonStore.ingestBatch (single CTE transaction)
+        │                         ├─ identity resolution by domain / phone / NPI
+        │                         ├─ intra-batch + cross-source dedupe
+        │                         ├─ lead_sources provenance (fields_provided, confidence)
+        │                         ├─ company-scoped personnel keys
+        │                         └─ auto-discovered custom_fields
+        ▼
+leads (scored 0–100) ──► suppression preflight ──► exports (CSV / Midas / CRM)
+        │
+        ▼
+lead_outcomes (contacted → replied → meetings → won/lost) for feedback reporting
+```
+
+### Provider roles
+
+- **NPPES** — identity backbone. NPI-2 organizations carry real clinic names and registered
+  officials (stored as unverified contacts); NPI-1 individuals are clinician seeds, never
+  invented credentials or clinic names. Handles 200/page pagination up to the CMS 1,200 window
+  and flags truncation.
+- **Apify** — web discovery and research. Actor runs pass `maxItems` (and optional
+  `maxTotalChargeUsd` via `APIFY_MAX_CHARGE_USD_PER_RUN`), use header auth, retryable reads,
+  deterministic source refs, and dataset pagination.
+- **MoltSets** — contact resolution. Honors `Retry-After` / rate limits with bounded retries,
+  terminal errors fail fast, requests are limited by `MOLTSETS_MAX_CONCURRENCY` (default 3).
+- **Legacy GMaps** — optional fallback shell; only active when `GMAPS_SERVICE_URL` is set.
+
+### Durable workflows
+
+Definitions live in `apps/web/lib/workflows/definitions.ts`; run state lives in
+`workflow_runs` / `workflow_steps`. Apify steps register completion webhooks when
+`PYRO_PUBLIC_URL` is public HTTPS and `PYRO_WEBHOOK_SECRET` is set; otherwise runs stay
+durable and advance while an operator has the workflow screen open or calls the advance API.
+
+### Budgets
+
+Spend is always recorded in `budget_ledger` (per unit: `apify.items`, `moltsets.records`,
+`moltsets.phone_tokens`, `gmaps.runs`). Units are **unlimited until a cap is set** in
+`BUDGET_CAPS`; once set, charges are serialized per unit with advisory locks and rejected
+with HTTP 402 when exceeded.
+
+### Exports and outcomes
+
+`POST /api/exports` validates targets (`midas`, `crm`, `csv`), runs suppression preflight
+across practice and decision-maker emails, domains, and phones, transitions the export row
+`pending → completed/failed`, dispatches real payloads, marks leads `exported`, and writes an
+`audit_log` entry. Missing export endpoints fail closed instead of pretending to succeed.
+
+`POST /api/outcomes` records `contacted | replied | meeting_booked | meeting_held | won | lost`
+events per lead with optional value; Overview summarizes reply/meeting rates and pipeline value.
+
+## Environment
+
+All variables live in `apps/web/.env.local` for local development and in Vercel project
+settings in production. Never commit secrets.
+
+| Variable | Required | Purpose |
+| --- | --- | --- |
+| `DATABASE_URL` | Yes | Neon PostgreSQL connection string |
+| `APIFY_TOKEN` | For Apify | Apify API token (sent as Bearer header) |
+| `MOLTSETS_API_KEY` | For MoltSets | MoltSets API key |
+| `PYRO_WEBHOOK_SECRET` | For webhooks | Authenticates Apify webhook callbacks |
+| `PYRO_PUBLIC_URL` | For webhooks | Public HTTPS base URL used to register Apify webhooks |
+| `BUDGET_CAPS` | No | JSON caps per unit; unset = unlimited with spend tracking |
+| `APIFY_MAX_CHARGE_USD_PER_RUN` | No | Extra per-run USD ceiling passed to Apify |
+| `MOLTSETS_MAX_CONCURRENCY` | No | Max in-flight MoltSets requests (default 3) |
+| `MIDAS_EXPORT_URL` / `MIDAS_EXPORT_TOKEN` | For Midas export | Real lead dispatch endpoint + bearer token |
+| `CRM_EXPORT_URL` / `CRM_EXPORT_TOKEN` | For CRM export | Generic CRM dispatch endpoint + token |
+| `GMAPS_SERVICE_URL` / `GMAPS_SERVICE_TOKEN` | No | Optional legacy self-hosted scraper |
+
+## API surface
+
+| Method & path | Purpose |
+| --- | --- |
+| `GET /api/providers` | Configured status for each provider |
+| `GET /api/runs`, `POST /api/runs` | List runs / dispatch source tools directly |
+| `GET/PATCH/DELETE /api/runs/[id]` | Run detail, cancel flag, delete |
+| `POST /api/runs/[id]/sync` | Reconcile an Apify run (polling fallback) |
+| `POST /api/runs/[id]/refresh` | Re-parse stored raw records with current mappers |
+| `GET /api/runs/[id]/records?format=csv\|jsonl` | Raw record export |
+| `GET /api/leads?view=companies\|personnel` | Paginated canonical leads / staff; filters: `search`, `runId`, `companyId` |
+| `POST /api/enrich` | Live enrichment for a company or person |
+| `POST /api/exports` | Suppression-preflighted export to Midas, CRM, or CSV |
+| `GET/POST /api/outcomes` | Outcome feedback per lead |
+| `GET/POST /api/suppression` | Compliance list |
+| `GET /api/workflows`, `GET/POST /api/workflows/runs` | Templates / launch workflow |
+| `GET /api/workflows/runs/[id]`, `POST .../advance` | Workflow state / continue |
+| `POST /api/webhooks/apify` | Apify completion webhook ingestion |
 
 ## Conventions
-- Budget is strict: a cost unit with no cap in `BUDGET_CAPS` has a zero allowance, so paid sources refuse to run until you set a cap.
-- CSV header is a contract (`CSV_HEADER`); new fields go to JSONL/Postgres.
-- Records failing the schema are counted (`invalid`), not fatal. Adapter errors flush partial results first.
 
-## Pyro UI (`apps/web`)
-The dashboard. Calls the deployed GMaps scraper over HTTP (never embeds its code) and stores results via a pluggable backend: local JSON/JSONL files by default, or Supabase automatically once `SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY` are set. See SETUP.md Section 14.
-```
-copy apps\web\.env.local.example apps\web\.env.local   # fill in GMAPS_SERVICE_URL
-npm install
-npm run dev:web
-```
+- Migrations are idempotent and run in filename order (`npm run migrate`); never edit an
+  applied migration — add a new numbered file.
+- Unknown provider/tool combinations fail closed via `apps/web/lib/tool-catalog.ts`.
+- CSV header (`apps/web/lib/csv.ts`) is a contract; new fields belong in JSON/JSONL/Postgres.
+- Every non-trivial change leaves a test (`npm test`) and keeps `npm run typecheck` and
+  `npm run build` green.
 
-## Setup and deployment
-Follow **SETUP.md** (granular, Windows CMD). Run `node scripts\check-state.mjs` first; it checks your local state and never prints secrets.
-Do not run the old `deploy-scraper.bat`: it overwrites the Dockerfile, package.json and server.js with a placeholder stub.
+## Auth note
 
-## Phase 2.1 — GMaps as-is (`sources/gmaps`)
-`scraper/` is a self-contained, deployable Node app (own package.json, Dockerfile, utils.js). `scraper.js` is your original logic (only `log`/`runScrape` exported, stdout logging added); `server.js` is the HTTP layer plus optional `SERVICE_TOKEN` auth; `job.js` is the Cloud Run Job entrypoint (reads input from the `runs` row by `RUN_ID`, scrapes, uploads `gmaps.csv` / `gmaps.jsonl` / `gmaps.raw.json` to the private `runs` bucket, upserts `raw_records`, heartbeats, honors `cancel_requested`).
-Platform side: `launchRun()` (core) queues a run and starts the job with only `RUN_ID`; `createGmapsLegacy()` calls the HTTP `/scrape` for local runs: `GMAPS_SERVICE_URL=... npm run lead -- run gmaps --input '{"city":"Columbus, OH","keyword":"med spa"}'`.
+Authentication is intentionally not integrated yet (explicit product decision for this
+phase). Do not expose a deployment publicly without adding authentication/authorization in
+front of the dashboard and API routes.
 
-Known limits of the as-is wrapper (fixed in 2.2): results only appear when the whole scrape ends, cancel discards partial work, Places spend cannot be metered (rely on GCP quota caps), overlapping grid with a 60-result cap per point, homepage-only website crawl. Emails live in the JSONL/Postgres `signals`, not the CSV contract.
+## Deployment checklist
+
+1. Set all required environment variables in Vercel.
+2. Run `npm run migrate` against the production database.
+3. Set `PYRO_PUBLIC_URL` + `PYRO_WEBHOOK_SECRET` for durable Apify workflow callbacks.
+4. Set export endpoints/tokens to enable real dispatch.
+5. Verify `/overview` and `/settings` show connected providers and accurate budget state.
+6. Complete `docs/PHASE0.md` items for the legacy scraper/key rotation.

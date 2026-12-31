@@ -469,13 +469,14 @@ export const tregManifest: ProviderManifest = {
   ],
 };
 
-// 5. SELF-HOSTED GMAPS BASE SHELL (Preserved for Future Activation)
+// 5. SELF-HOSTED GMAPS SCRAPER (Cloud Run service)
 export const gmapsManifest: ProviderManifest = {
   id: "gmaps",
   name: "Google Maps Scraper (Self-Hosted)",
-  badge: "Base Shell Integration",
-  description: "Self-hosted Puppeteer scraping service. Connects automatically when your custom Cloud Run or VPS service is online.",
-  missingConfigNotice: "GMAPS_SERVICE_URL is offline. Bring up the scraper container to enable.",
+  badge: "Live Cloud Run scraper",
+  description:
+    "Self-hosted Google Maps scraper with website enrichment. Runs synchronously; larger radii may take 1–3 minutes to return results.",
+  missingConfigNotice: "GMAPS_SERVICE_URL is not configured. Set the scraper URL to enable this source.",
   tools: [
     {
       id: "legacy-scrape",

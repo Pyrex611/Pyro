@@ -60,9 +60,9 @@ export default function SourcesPage() {
     {
       id: "gmaps",
       name: "Google Maps Scraper (Self-Hosted)",
-      badge: "Legacy shell",
-      description: "Optional self-hosted Puppeteer service used as a fallback when a Cloud Run endpoint is connected.",
-      tools: ["Geographic Discovery"],
+      badge: "Cloud Run scraper",
+      description: "Self-hosted Google Maps discovery with website enrichment; runs synchronously (1–3 min per scrape).",
+      tools: ["Geographic Discovery + Site Enrichment"],
       icon: "globe",
       configured: isGmapsConfigured(),
     },

@@ -7,12 +7,13 @@ import { NeonStore, type LeadCandidate, type RawRecord } from "@pyro/core";
 import { searchNppesRegistry } from "@/lib/providers/nppes";
 import { startApifyToolRun } from "@/lib/providers/apify";
 import { executeMoltsetsTool, executeTregTool, loadExcludedDomains } from "@/lib/provider-dispatch";
+import { runLegacyGmapsScrape } from "@/lib/providers/gmaps";
 import { chargeBudget } from "@/lib/budget";
 import { getToolSpec } from "@/lib/tool-catalog";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 const RunPayloadSchema = z.object({
   source: z.string().min(1),
@@ -218,13 +219,40 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // 5. SELF-HOSTED GMAPS BASE SHELL (awaits deployment)
+    // 5. SELF-HOSTED LEGACY GMAPS SCRAPER (synchronous; may take 1-3 minutes)
     if (providerId === "gmaps") {
-      return apiError(
-        503,
-        "Self-hosted GMaps scraper is currently offline. Please deploy and configure GMAPS_SERVICE_URL to activate.",
-        "provider_offline"
+      if (toolId !== "legacy-scrape") {
+        return apiError(400, `Unknown GMaps tool: ${toolId}`, "unknown_tool");
+      }
+      const insertRes = await pool.query(
+        `INSERT INTO runs (source_id, input, status, started_at)
+         VALUES ($1, $2, 'running', NOW()) RETURNING id`,
+        [`gmaps:${toolId}`, JSON.stringify({ ...input, toolId })]
       );
+      const runId: string = insertRes.rows[0].id;
+
+      try {
+        await chargeBudget(pool, toolSpec.estimateUnits(input), { providerId, toolId, runId });
+        const { recordsFound, recordsDeduped } = await runLegacyGmapsScrape(pool, runId, input);
+
+        await pool.query(
+          `UPDATE runs
+           SET records_raw = $1, records_deduped = $2, status = 'succeeded',
+               finished_at = NOW(), heartbeat_at = NOW()
+           WHERE id = $3`,
+          [recordsFound, recordsDeduped, runId]
+        );
+
+        return NextResponse.json({
+          runId,
+          status: "succeeded",
+          recordsFound,
+          recordsDeduped,
+        });
+      } catch (err) {
+        await markRunFailed(pool, runId, err);
+        throw err;
+      }
     }
 
     // 5. SYNTHETIC LOCAL MOCK DISPATCH

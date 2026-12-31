@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { DynamicIsland } from "@/components/dynamic-island";
+import { MappingPromotion } from "@/components/mapping-promotion";
 import { StatusBadge } from "@/components/badge";
 import { Icon } from "@/components/icons";
 import { toCsvString } from "@/lib/csv";
@@ -413,6 +414,8 @@ export default function RunDetailPage({ params }: PageProps) {
           )}
         </div>
       </div>
+
+      {run?.source_id && <MappingPromotion sourceId={run.source_id} />}
 
       {selectedIds.size > 0 && (
         <div className="floating-bar fixed bottom-5 left-1/2 z-40 flex max-w-[calc(100vw-2rem)] flex-wrap items-center gap-2 rounded-2xl border border-[var(--border)] bg-surface px-3 py-2.5 shadow-[var(--shadow-lg)]">

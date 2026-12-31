@@ -85,6 +85,18 @@ lead_outcomes (contacted → replied → meetings → won/lost) for feedback rep
   terminal errors fail fast, requests are limited by `MOLTSETS_MAX_CONCURRENCY` (default 3).
 - **Legacy GMaps** — optional fallback shell; only active when `GMAPS_SERVICE_URL` is set.
 
+### Interface and productivity
+
+- Command palette (`⌘K` / `Ctrl+K`) jumps to pages, leads, runs, and workflows via `/api/search`.
+- Leads supports server-side sorting (`score`, `name`, `created_at`, `status`), saved views in
+  local storage, a score ring, a field-level provenance timeline, bulk background enrichment, and
+  job queueing.
+- Run detail surfaces auto-discovered raw fields with one-click promotion into named columns or
+  custom fields.
+- Workflows can be scheduled, paused, deleted, and duplicated from run detail.
+- Appearance: dark theme and compact/comfortable table density via the token layer; Inter is
+  self-hosted through `next/font`, with an app icon and Open Graph image matching the brand mark.
+
 ### Sequences (chaining)
 
 `/sequences` exposes end-to-end chains defined in `apps/web/lib/sequences/definitions.ts`
@@ -187,6 +199,8 @@ settings in production. Never commit secrets.
 | `GET/POST /api/schedules`, `PATCH/DELETE /api/schedules/[id]` | Interval workflow schedules |
 | `GET/POST /api/cron/tick` | Worker tick: due jobs, schedules, and active workflow advancement |
 | `GET /api/audit` | Recent audit log entries |
+| `GET /api/search?q=` | Command-palette search across leads, runs, and workflow runs |
+| `GET /api/leads/[id]/provenance` | Field-level source sightings and linked runs for a lead |
 
 ## CI
 

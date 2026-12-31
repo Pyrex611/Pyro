@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { StatusBadge } from "@/components/badge";
 import { Icon } from "@/components/icons";
 import { EmptyState, Notice, ProgressBar, Skeleton, Spinner, StatCard } from "@/components/ui";
@@ -194,8 +194,10 @@ function stepStatusClasses(status: string): string {
 
 export default function WorkflowRunPage() {
   const params = useParams();
+  const router = useRouter();
   const runId = Array.isArray(params?.id) ? params.id[0]! : String(params?.id || "");
   const [detail, setDetail] = useState<WorkflowRunDetail | null>(null);
+  const [duplicating, setDuplicating] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [advancing, setAdvancing] = useState(false);
@@ -232,6 +234,26 @@ export default function WorkflowRunPage() {
       setAdvancing(false);
     }
   }, [runId]);
+
+  async function duplicateRun() {
+    if (!detail) return;
+    setDuplicating(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/workflows/runs", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ workflowId: detail.run.workflow_id, input: detail.run.input || {} }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(data?.error || `Could not duplicate run (${res.status})`);
+      router.push(`/workflows/${data.run.id}`);
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setDuplicating(false);
+    }
+  }
 
   useEffect(() => {
     load();
@@ -311,6 +333,10 @@ export default function WorkflowRunPage() {
             <button type="button" onClick={load} className="btn btn-secondary btn-sm">
               <Icon.refresh size={14} />
               Refresh
+            </button>
+            <button type="button" onClick={duplicateRun} disabled={duplicating} className="btn btn-secondary btn-sm">
+              {duplicating ? <Spinner size={13} /> : <Icon.copy size={14} />}
+              {duplicating ? "Starting..." : "Run again"}
             </button>
             {active && (
               <button type="button" onClick={advance} disabled={advancing} className="btn btn-primary btn-sm">

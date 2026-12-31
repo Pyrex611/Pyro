@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
+import { CommandPalette } from "./command-palette";
 import { Icon } from "./icons";
 import { StatusBanner } from "./status-banner";
 
@@ -49,6 +50,20 @@ function Brand({ compact = false }: { compact?: boolean }) {
   );
 }
 
+function SearchTrigger({ onClick }: { onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="flex w-full items-center gap-2 rounded-[10px] border border-[var(--border)] bg-[var(--surface-2)] px-2.5 py-2 text-[12px] text-ink-muted transition-colors hover:border-[var(--border-strong)] hover:text-ink-secondary"
+    >
+      <Icon.search size={14} />
+      <span className="flex-1 text-left">Search anything...</span>
+      <kbd className="rounded border border-[var(--border)] bg-surface px-1.5 py-px font-mono text-[10px]">⌘K</kbd>
+    </button>
+  );
+}
+
 function NavLinks({ pathname, onNavigate }: { pathname: string | null; onNavigate?: () => void }) {
   return (
     <nav className="space-y-0.5" aria-label="Primary">
@@ -74,6 +89,40 @@ function NavLinks({ pathname, onNavigate }: { pathname: string | null; onNavigat
         );
       })}
     </nav>
+  );
+}
+
+function AppearanceToggle({
+  theme,
+  density,
+  onTheme,
+  onDensity,
+}: {
+  theme: "light" | "dark";
+  density: "comfortable" | "compact";
+  onTheme: () => void;
+  onDensity: () => void;
+}) {
+  return (
+    <div className="flex items-center gap-2">
+      <button
+        type="button"
+        onClick={onTheme}
+        className="btn btn-secondary btn-sm flex-1"
+        aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
+      >
+        {theme === "dark" ? <Icon.sun size={14} /> : <Icon.moon size={14} />}
+        {theme === "dark" ? "Light" : "Dark"}
+      </button>
+      <button
+        type="button"
+        onClick={onDensity}
+        className="btn btn-secondary btn-sm flex-1"
+        aria-label={`Switch to ${density === "compact" ? "comfortable" : "compact"} density`}
+      >
+        {density === "compact" ? "Comfy" : "Compact"}
+      </button>
+    </div>
   );
 }
 
@@ -117,15 +166,39 @@ function ProviderStatus({
 export function AppShell({ children, dbConfigured, apifyConfigured, moltsetsConfigured, tregConfigured }: AppShellProps) {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [theme, setTheme] = useState<"light" | "dark">("light");
+  const [density, setDensity] = useState<"comfortable" | "compact">("comfortable");
+
+  useEffect(() => {
+    const storedTheme = window.localStorage.getItem("pyro-theme");
+    const prefersDark = window.matchMedia?.("(prefers-color-scheme: dark)").matches;
+    setTheme(storedTheme === "dark" || storedTheme === "light" ? storedTheme : prefersDark ? "dark" : "light");
+    setDensity(window.localStorage.getItem("pyro-density") === "compact" ? "compact" : "comfortable");
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    window.localStorage.setItem("pyro-theme", theme);
+  }, [theme]);
+
+  useEffect(() => {
+    document.documentElement.dataset.density = density;
+    window.localStorage.setItem("pyro-density", density);
+  }, [density]);
 
   useEffect(() => {
     setMobileOpen(false);
   }, [pathname]);
 
   useEffect(() => {
-    if (!mobileOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setMobileOpen(false);
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPaletteOpen((open) => !open);
+      } else if (e.key === "Escape" && mobileOpen) {
+        setMobileOpen(false);
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -134,32 +207,51 @@ export function AppShell({ children, dbConfigured, apifyConfigured, moltsetsConf
   return (
     <div className="flex min-h-screen w-full bg-[var(--bg)]">
       <aside className="sticky top-0 z-30 hidden h-screen w-[248px] shrink-0 flex-col justify-between border-r border-[var(--border)] bg-surface p-4 md:flex">
-        <div className="space-y-5">
+        <div className="space-y-4">
           <div className="px-1 pt-1">
             <Brand />
           </div>
+          <SearchTrigger onClick={() => setPaletteOpen(true)} />
           <NavLinks pathname={pathname} />
         </div>
-        <ProviderStatus
-          dbConfigured={dbConfigured}
-          apifyConfigured={apifyConfigured}
-          moltsetsConfigured={moltsetsConfigured}
-          tregConfigured={tregConfigured}
-        />
+        <div className="space-y-2.5">
+          <AppearanceToggle
+            theme={theme}
+            density={density}
+            onTheme={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
+            onDensity={() => setDensity((d) => (d === "compact" ? "comfortable" : "compact"))}
+          />
+          <ProviderStatus
+            dbConfigured={dbConfigured}
+            apifyConfigured={apifyConfigured}
+            moltsetsConfigured={moltsetsConfigured}
+            tregConfigured={tregConfigured}
+          />
+        </div>
       </aside>
 
       <div className="flex min-h-screen min-w-0 flex-1 flex-col">
         <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-[var(--border)] bg-surface/90 px-4 backdrop-blur-md md:hidden">
           <Brand compact />
-          <button
-            type="button"
-            onClick={() => setMobileOpen(true)}
-            className="btn btn-ghost btn-icon"
-            aria-label="Open navigation"
-            aria-expanded={mobileOpen}
-          >
-            <Icon.menu size={19} />
-          </button>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setPaletteOpen(true)}
+              className="btn btn-ghost btn-icon"
+              aria-label="Open search"
+            >
+              <Icon.search size={18} />
+            </button>
+            <button
+              type="button"
+              onClick={() => setMobileOpen(true)}
+              className="btn btn-ghost btn-icon"
+              aria-label="Open navigation"
+              aria-expanded={mobileOpen}
+            >
+              <Icon.menu size={19} />
+            </button>
+          </div>
         </header>
 
         <StatusBanner dbConfigured={dbConfigured} />
@@ -178,7 +270,7 @@ export function AppShell({ children, dbConfigured, apifyConfigured, moltsetsConf
             onClick={() => setMobileOpen(false)}
           />
           <aside className="drawer-panel absolute inset-y-0 left-0 flex w-72 max-w-[85vw] flex-col justify-between border-r border-[var(--border)] bg-surface p-4 shadow-[var(--shadow-lg)]">
-            <div className="space-y-5">
+            <div className="space-y-4">
               <div className="flex items-center justify-between px-1 pt-1">
                 <Brand />
                 <button
@@ -190,17 +282,33 @@ export function AppShell({ children, dbConfigured, apifyConfigured, moltsetsConf
                   <Icon.x size={17} />
                 </button>
               </div>
+              <SearchTrigger
+                onClick={() => {
+                  setMobileOpen(false);
+                  setPaletteOpen(true);
+                }}
+              />
               <NavLinks pathname={pathname} onNavigate={() => setMobileOpen(false)} />
             </div>
-            <ProviderStatus
-              dbConfigured={dbConfigured}
-              apifyConfigured={apifyConfigured}
-              moltsetsConfigured={moltsetsConfigured}
-              tregConfigured={tregConfigured}
-            />
+            <div className="space-y-2.5">
+              <AppearanceToggle
+                theme={theme}
+                density={density}
+                onTheme={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
+                onDensity={() => setDensity((d) => (d === "compact" ? "comfortable" : "compact"))}
+              />
+              <ProviderStatus
+                dbConfigured={dbConfigured}
+                apifyConfigured={apifyConfigured}
+                moltsetsConfigured={moltsetsConfigured}
+                tregConfigured={tregConfigured}
+              />
+            </div>
           </aside>
         </div>
       )}
+
+      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
     </div>
   );
 }

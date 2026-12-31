@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { toCsvString } from "@/lib/csv";
 import { DynamicIsland } from "@/components/dynamic-island";
 import { Icon } from "@/components/icons";
@@ -20,6 +21,42 @@ function ScorePill({ score }: { score: number }) {
   return <span className={`badge ${tone} tabular-nums`}>{score}/100</span>;
 }
 
+function ScoreRing({ score }: { score: number }) {
+  const value = Math.max(0, Math.min(100, Math.round(score)));
+  const radius = 26;
+  const circumference = 2 * Math.PI * radius;
+  const dash = (circumference * value) / 100;
+  const stroke = value >= 75 ? "var(--success)" : value >= 40 ? "var(--warn)" : "var(--muted)";
+  return (
+    <svg width="72" height="72" viewBox="0 0 72 72" role="img" aria-label={`Fit score ${value} out of 100`}>
+      <circle cx="36" cy="36" r={radius} fill="none" stroke="var(--surface-3)" strokeWidth="7" />
+      <circle
+        cx="36"
+        cy="36"
+        r={radius}
+        fill="none"
+        stroke={stroke}
+        strokeWidth="7"
+        strokeLinecap="round"
+        strokeDasharray={`${dash} ${circumference}`}
+        transform="rotate(-90 36 36)"
+      />
+      <text x="36" y="41" textAnchor="middle" fontSize="16" fontWeight="600" fill="var(--text)">
+        {value}
+      </text>
+    </svg>
+  );
+}
+
+interface SavedView {
+  name: string;
+  view: "companies" | "personnel";
+  search: string;
+  sort: string;
+  order: string;
+  pageSize: number;
+}
+
 export default function LeadsPage() {
   const [view, setView] = useState<"companies" | "personnel">("companies");
   const [items, setItems] = useState<any[]>([]);
@@ -36,6 +73,13 @@ export default function LeadsPage() {
   const [pageSize, setPageSize] = useState(25);
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
+  const [sort, setSort] = useState<"score" | "name" | "created_at" | "status">("score");
+  const [order, setOrder] = useState<"asc" | "desc">("desc");
+  const [savedViews, setSavedViews] = useState<SavedView[]>([]);
+  const [selectedSavedView, setSelectedSavedView] = useState("");
+  const [savedViewName, setSavedViewName] = useState("");
+  const [provenance, setProvenance] = useState<any[]>([]);
+  const [provenanceLoading, setProvenanceLoading] = useState(false);
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [deleting, setDeleting] = useState(false);
@@ -50,7 +94,37 @@ export default function LeadsPage() {
 
   useEffect(() => {
     loadData();
-  }, [view, page, pageSize]);
+  }, [view, page, pageSize, sort, order]);
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem("pyro.leads.savedViews");
+      if (raw) setSavedViews(JSON.parse(raw));
+    } catch {}
+  }, []);
+
+  useEffect(() => {
+    if (!selectedItem || view !== "companies") {
+      setProvenance([]);
+      return;
+    }
+    let cancelled = false;
+    setProvenanceLoading(true);
+    fetch(`/api/leads/${selectedItem.id}/provenance`)
+      .then((res) => res.json())
+      .then((data) => {
+        if (!cancelled) setProvenance(data.items || []);
+      })
+      .catch(() => {
+        if (!cancelled) setProvenance([]);
+      })
+      .finally(() => {
+        if (!cancelled) setProvenanceLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedItem?.id, view]);
 
   useEffect(() => {
     if (!selectedItem) return;
@@ -92,6 +166,8 @@ export default function LeadsPage() {
         view,
         page: String(page),
         pageSize: String(pageSize),
+        sort,
+        order,
       });
       if (search.trim()) params.set("search", search.trim());
 
@@ -160,6 +236,45 @@ export default function LeadsPage() {
     } finally {
       setRecordingOutcome(false);
     }
+  }
+
+  function persistSavedViews(next: SavedView[]) {
+    setSavedViews(next);
+    try {
+      window.localStorage.setItem("pyro.leads.savedViews", JSON.stringify(next));
+    } catch {}
+  }
+
+  function applySavedView(name: string) {
+    setSelectedSavedView(name);
+    const saved = savedViews.find((entry) => entry.name === name);
+    if (!saved) return;
+    setView(saved.view);
+    setSearch(saved.search);
+    setSort(saved.sort as any);
+    setOrder(saved.order as any);
+    setPageSize(saved.pageSize);
+    setPage(1);
+    setSelectedIds(new Set());
+    setSelectedItem(null);
+  }
+
+  function saveCurrentView() {
+    const name = savedViewName.trim();
+    if (!name) return;
+    const next = [
+      ...savedViews.filter((entry) => entry.name !== name),
+      { name, view, search, sort, order, pageSize },
+    ];
+    persistSavedViews(next);
+    setSelectedSavedView(name);
+    setSavedViewName("");
+  }
+
+  function deleteSavedView() {
+    if (!selectedSavedView) return;
+    persistSavedViews(savedViews.filter((entry) => entry.name !== selectedSavedView));
+    setSelectedSavedView("");
   }
 
   function handleViewToggle(newView: "companies" | "personnel") {
@@ -339,6 +454,69 @@ export default function LeadsPage() {
           </select>
         </div>
       </form>
+
+      <div className="flex flex-wrap items-center gap-2" aria-label="Sort and saved views">
+        <label htmlFor="leads-sort" className="text-xs text-ink-muted">
+          Sort
+        </label>
+        <select
+          id="leads-sort"
+          value={sort}
+          onChange={(e) => {
+            setSort(e.target.value as typeof sort);
+            setPage(1);
+          }}
+          className="select !w-auto !min-h-0 py-1.5 text-xs"
+        >
+          <option value="score">Score</option>
+          <option value="name">Name</option>
+          <option value="created_at">Newest</option>
+          <option value="status">Status</option>
+        </select>
+        <button
+          type="button"
+          onClick={() => {
+            setOrder((prev) => (prev === "desc" ? "asc" : "desc"));
+            setPage(1);
+          }}
+          className="btn btn-secondary btn-sm"
+          aria-label={`Sort ${order === "desc" ? "descending" : "ascending"}`}
+        >
+          {order === "desc" ? "↓ Desc" : "↑ Asc"}
+        </button>
+        <span className="hidden h-4 w-px bg-[var(--border)] sm:block" />
+        <select
+          value={selectedSavedView}
+          onChange={(e) => applySavedView(e.target.value)}
+          aria-label="Saved views"
+          className="select !w-auto !min-h-0 py-1.5 text-xs"
+        >
+          <option value="">Saved views...</option>
+          {savedViews.map((entry) => (
+            <option key={entry.name} value={entry.name}>
+              {entry.name}
+            </option>
+          ))}
+        </select>
+        {selectedSavedView && (
+          <button type="button" onClick={deleteSavedView} className="btn btn-ghost btn-sm text-[var(--danger)]">
+            Delete view
+          </button>
+        )}
+        <div className="ml-auto flex items-center gap-1.5">
+          <input
+            type="text"
+            value={savedViewName}
+            onChange={(e) => setSavedViewName(e.target.value)}
+            placeholder="Save view as..."
+            aria-label="Saved view name"
+            className="input !min-h-0 !w-36 py-1.5 text-xs"
+          />
+          <button type="button" onClick={saveCurrentView} disabled={!savedViewName.trim()} className="btn btn-secondary btn-sm">
+            Save view
+          </button>
+        </div>
+      </div>
 
       <DynamicIsland
         view={view}
@@ -764,9 +942,18 @@ export default function LeadsPage() {
               {view === "companies" && (
                 <>
                   <section className="card space-y-3">
-                    <div className="flex items-center justify-between">
-                      <span className="eyebrow">Commercial fit score</span>
-                      <ScorePill score={Number(selectedItem.score ?? 0)} />
+                    <div className="flex items-center gap-4">
+                      <ScoreRing score={Number(selectedItem.score ?? 0)} />
+                      <div>
+                        <span className="eyebrow">Commercial fit score</span>
+                        <div className="mt-1 text-sm font-medium text-ink">
+                          {Number(selectedItem.score ?? 0) >= 75
+                            ? "Qualified"
+                            : Number(selectedItem.score ?? 0) >= 40
+                              ? "Warm"
+                              : "Low fit"}
+                        </div>
+                      </div>
                     </div>
                     <ul className="space-y-1.5 text-xs text-ink-secondary">
                       {selectedItem.score_reasons?.map((reason: string, idx: number) => (
@@ -803,6 +990,62 @@ export default function LeadsPage() {
                           </div>
                         ))}
                       </div>
+                    )}
+                  </section>
+
+                  <section className="card space-y-3">
+                    <div className="flex items-center justify-between">
+                      <h3 className="section-title">Provenance timeline</h3>
+                      <Icon.database size={14} className="text-ink-muted" />
+                    </div>
+                    {provenanceLoading ? (
+                      <Skeleton className="h-12 w-full" />
+                    ) : provenance.length === 0 ? (
+                      <p className="text-xs text-ink-muted">No source sightings recorded for this lead yet.</p>
+                    ) : (
+                      <ol className="relative space-y-3 border-l border-[var(--border)] pl-4 text-xs">
+                        {provenance.map((entry: any, idx: number) => (
+                          <li key={`${entry.source_id}-${entry.source_ref}-${idx}`} className="relative">
+                            <span className="absolute -left-[1.32rem] top-1.5 h-2 w-2 rounded-full border-2 border-surface bg-brand" />
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-mono text-[11px] font-medium text-ink">{entry.source_id}</span>
+                              <span
+                                className={`badge !px-1.5 !py-0 !text-[10px] ${
+                                  entry.confidence_tier === "HIGH"
+                                    ? "badge-success"
+                                    : entry.confidence_tier === "MEDIUM"
+                                      ? "badge-info"
+                                      : "badge-neutral"
+                                }`}
+                              >
+                                {entry.confidence_tier}
+                              </span>
+                              {entry.run_id && (
+                                <Link
+                                  href={`/runs/${entry.run_id}`}
+                                  onClick={(e) => e.stopPropagation()}
+                                  className="text-[11px] font-medium text-brand hover:underline"
+                                >
+                                  run {String(entry.run_id).slice(0, 8)}
+                                </Link>
+                              )}
+                            </div>
+                            <div className="mt-1 flex flex-wrap gap-1">
+                              {(entry.fields_provided || []).map((field: string) => (
+                                <span
+                                  key={field}
+                                  className="rounded bg-[var(--surface-3)] px-1.5 py-0.5 text-[10px] text-ink-secondary"
+                                >
+                                  {field}
+                                </span>
+                              ))}
+                            </div>
+                            <div className="mt-1 text-[10px] text-ink-muted">
+                              {new Date(entry.first_seen_at).toLocaleString()}
+                            </div>
+                          </li>
+                        ))}
+                      </ol>
                     )}
                   </section>
 

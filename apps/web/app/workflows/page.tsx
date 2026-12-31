@@ -232,8 +232,19 @@ export default function WorkflowsPage() {
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className={`text-[13px] font-semibold ${active ? "text-brand" : "text-ink"}`}>
-                        {workflow.name}
+                      <span className="flex min-w-0 items-center gap-2">
+                        <span
+                          className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${
+                            workflow.category === "Research"
+                              ? "bg-brand-subtle text-brand"
+                              : "bg-plum-subtle text-plum"
+                          }`}
+                        >
+                          {workflow.category === "Research" ? <Icon.search size={14} /> : <Icon.target size={14} />}
+                        </span>
+                        <span className={`truncate text-[13px] font-semibold ${active ? "text-brand" : "text-ink"}`}>
+                          {workflow.name}
+                        </span>
                       </span>
                       <span className="badge badge-plum">{workflow.category}</span>
                     </div>

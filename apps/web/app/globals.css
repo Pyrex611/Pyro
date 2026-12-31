@@ -42,6 +42,7 @@
   --info-bg: #e7f4fd;
   --info-border: #bfe2f7;
   --ring: rgba(3, 105, 161, 0.22);
+  --accent-contrast: #ffffff;
   --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.05);
   --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06), 0 1px 3px rgba(15, 23, 42, 0.04);
   --shadow-md: 0 8px 24px -10px rgba(30, 58, 110, 0.16), 0 2px 6px rgba(76, 29, 149, 0.05);
@@ -55,6 +56,66 @@
   --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
 }
 
+[data-theme="dark"] {
+  --bg: #0b1220;
+  --bg-from: #0b1424;
+  --bg-to: #130f26;
+  --bg-subtle: #111a2c;
+  --surface: #111a2e;
+  --surface-2: #0f172a;
+  --surface-3: #1e293b;
+  --border: #1e293b;
+  --border-strong: #334155;
+  --text: #e2e8f0;
+  --text-secondary: #cbd5e1;
+  --muted: #94a3b8;
+  --placeholder: #64748b;
+  --accent: #38bdf8;
+  --accent-hover: #7dd3fc;
+  --accent-bg: #0c2b3f;
+  --accent-border: #0e4a6b;
+  --accent-2: #a78bfa;
+  --accent-2-hover: #c4b5fd;
+  --accent-2-bg: #231b3d;
+  --accent-2-border: #3b2f63;
+  --success: #4ade80;
+  --success-bg: #0f2e1b;
+  --success-border: #1e5b35;
+  --warn: #fbbf24;
+  --warn-bg: #3a2a0a;
+  --warn-border: #6b4d12;
+  --danger: #f87171;
+  --danger-bg: #3a1414;
+  --danger-border: #6b2222;
+  --danger-hover-bg: #4c1a1a;
+  --danger-hover: #fca5a5;
+  --info: #38bdf8;
+  --info-bg: #0c2b3f;
+  --info-border: #0e4a6b;
+  --ring: rgba(56, 189, 248, 0.28);
+  --accent-contrast: #08131f;
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4), 0 1px 3px rgba(0, 0, 0, 0.3);
+  --shadow-md: 0 8px 24px -10px rgba(0, 0, 0, 0.55);
+  --shadow-lg: 0 24px 64px -20px rgba(0, 0, 0, 0.7);
+}
+
+[data-density="compact"] .table thead th {
+  padding: 0.45rem 0.75rem;
+}
+[data-density="compact"] .table tbody td {
+  padding: 0.5rem 0.75rem;
+}
+[data-density="compact"] .card {
+  padding: 1rem;
+}
+[data-density="compact"] .card-header {
+  padding: 0.75rem 1rem;
+}
+[data-density="compact"] .card.p-0 {
+  padding: 0;
+}
+
 html {
   background-color: var(--bg);
 }
@@ -62,7 +123,7 @@ html {
 html,
 body {
   color: var(--text);
-  font-family: var(--font-sans);
+  font-family: var(--font-inter, "Inter"), var(--font-sans);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
@@ -192,7 +253,7 @@ body {
   }
   .btn-primary {
     background-color: var(--accent);
-    color: #ffffff;
+    color: var(--accent-contrast);
     box-shadow: 0 1px 2px rgba(3, 105, 161, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.14);
   }
   .btn-primary:hover {

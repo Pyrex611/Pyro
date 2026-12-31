@@ -1,12 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { apiError, handleRouteError, readJsonBody } from "@/lib/api";
 import { getDbPool } from "@/lib/db";
 import { config, isNeonConfigured } from "@/lib/config";
 import { NeonStore, type LeadCandidate, type RawRecord } from "@pyro/core";
 import { searchNppesRegistry } from "@/lib/providers/nppes";
 import { startApifyToolRun } from "@/lib/providers/apify";
 import { executeMoltsetsTool, executeTregTool, loadExcludedDomains } from "@/lib/provider-dispatch";
-import { chargeBudget, BudgetExceededError } from "@/lib/budget";
+import { chargeBudget } from "@/lib/budget";
 import { getToolSpec } from "@/lib/tool-catalog";
 
 export const runtime = "nodejs";
@@ -48,28 +49,16 @@ export async function GET() {
 export async function POST(req: NextRequest) {
   try {
     if (!isNeonConfigured()) {
-      return NextResponse.json(
-        { error: "DATABASE_URL is missing. Please configure it in your environment variables." },
-        { status: 500 }
-      );
+      return apiError(500, "DATABASE_URL is missing. Please configure it in your environment variables.", "config_error");
     }
 
-    const json = await req.json().catch(() => null);
-    const parsed = RunPayloadSchema.safeParse(json);
-    if (!parsed.success) {
-      return NextResponse.json(
-        { error: "Invalid run payload", details: parsed.error.issues.map((i) => i.message) },
-        { status: 400 }
-      );
-    }
+    const parsed = await readJsonBody(req, RunPayloadSchema);
+    if (!parsed.ok) return parsed.response;
 
     const { source: providerId, tool: toolId, input } = parsed.data;
     const toolSpec = getToolSpec(providerId, toolId);
     if (!toolSpec) {
-      return NextResponse.json(
-        { error: `Unknown provider/tool combination: ${providerId}:${toolId}` },
-        { status: 400 }
-      );
+      return apiError(400, `Unknown provider/tool combination: ${providerId}:${toolId}`, "unknown_tool");
     }
 
     const pool = getDbPool();
@@ -231,9 +220,10 @@ export async function POST(req: NextRequest) {
 
     // 5. SELF-HOSTED GMAPS BASE SHELL (awaits deployment)
     if (providerId === "gmaps") {
-      return NextResponse.json(
-        { error: "Self-hosted GMaps scraper is currently offline. Please deploy and configure GMAPS_SERVICE_URL to activate." },
-        { status: 503 }
+      return apiError(
+        503,
+        "Self-hosted GMaps scraper is currently offline. Please deploy and configure GMAPS_SERVICE_URL to activate.",
+        "provider_offline"
       );
     }
 
@@ -291,18 +281,8 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    return NextResponse.json(
-      { error: `No dispatcher registered for provider: ${providerId}` },
-      { status: 400 }
-    );
-  } catch (err: any) {
-    if (err instanceof BudgetExceededError) {
-      return NextResponse.json(
-        { error: err.message, code: "budget_exceeded", unit: err.unit, cap: err.cap, remaining: err.remaining },
-        { status: 402 }
-      );
-    }
-    console.error("[POST /api/runs error]:", err);
-    return NextResponse.json({ error: err?.message || "Internal server error" }, { status: 500 });
+    return apiError(400, `No dispatcher registered for provider: ${providerId}`, "no_dispatcher");
+  } catch (err) {
+    return handleRouteError(err, "api.runs.create_failed");
   }
 }

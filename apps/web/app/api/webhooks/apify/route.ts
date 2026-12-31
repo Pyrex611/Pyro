@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { timingSafeEqual } from "node:crypto";
+import { z } from "zod";
 import { config, isNeonConfigured } from "@/lib/config";
+import { apiError, handleRouteError, readJsonBody } from "@/lib/api";
 import { getDbPool } from "@/lib/db";
 import {
   advanceWorkflowRun,
@@ -11,6 +13,14 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
+const WebhookSchema = z
+  .object({
+    eventType: z.string().optional(),
+    resource: z.record(z.string(), z.unknown()).optional(),
+    eventData: z.record(z.string(), z.unknown()).optional(),
+  })
+  .passthrough();
+
 function secretMatches(provided: string, expected: string): boolean {
   const providedBuf = Buffer.from(provided, "utf8");
   const expectedBuf = Buffer.from(expected, "utf8");
@@ -19,13 +29,10 @@ function secretMatches(provided: string, expected: string): boolean {
 
 export async function POST(req: NextRequest) {
   if (!config.webhookSecret) {
-    return NextResponse.json(
-      { error: "PYRO_WEBHOOK_SECRET is not configured; Apify webhook ingestion is disabled." },
-      { status: 503 }
-    );
+    return apiError(503, "PYRO_WEBHOOK_SECRET is not configured; Apify webhook ingestion is disabled.", "config_error");
   }
   if (!isNeonConfigured()) {
-    return NextResponse.json({ error: "DATABASE_URL is not configured" }, { status: 500 });
+    return apiError(500, "DATABASE_URL is not configured", "config_error");
   }
 
   const provided =
@@ -33,21 +40,16 @@ export async function POST(req: NextRequest) {
     req.headers.get("x-pyro-webhook-secret") ||
     "";
   if (!secretMatches(provided, config.webhookSecret)) {
-    return NextResponse.json({ error: "Invalid webhook token" }, { status: 401 });
+    return apiError(401, "Invalid webhook token", "unauthorized");
   }
 
-  const body = await req.json().catch(() => null);
-  if (!body || typeof body !== "object") {
-    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
-  }
+  const parsed = await readJsonBody(req, WebhookSchema);
+  if (!parsed.ok) return parsed.response;
+  const body = parsed.data;
 
-  const eventType = String((body as any).eventType || "");
-  const resource = ((body as any).resource && typeof (body as any).resource === "object"
-    ? (body as any).resource
-    : {}) as Record<string, any>;
-  const eventData = ((body as any).eventData && typeof (body as any).eventData === "object"
-    ? (body as any).eventData
-    : {}) as Record<string, any>;
+  const eventType = String(body.eventType || "");
+  const resource = (body.resource || {}) as Record<string, any>;
+  const eventData = (body.eventData || {}) as Record<string, any>;
   const apifyRunId = String(resource.id || eventData.actorRunId || "");
   const resourceStatus = String(resource.status || "");
 
@@ -88,8 +90,7 @@ export async function POST(req: NextRequest) {
       workflowRunId,
       status: detail?.run.status ?? "unknown",
     });
-  } catch (err: any) {
-    console.error("[Apify webhook advance error]:", err);
-    return NextResponse.json({ error: err?.message || "Failed to advance workflow" }, { status: 500 });
+  } catch (err) {
+    return handleRouteError(err, "api.webhooks.apify_failed");
   }
 }

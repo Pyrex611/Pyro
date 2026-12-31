@@ -139,7 +139,7 @@ durable and advance while an operator has the workflow screen open or calls the 
 ### Budgets
 
 Spend is always recorded in `budget_ledger` (per unit: `apify.items`, `moltsets.records`,
-`moltsets.phone_tokens`, `gmaps.runs`). Units are **unlimited until a cap is set** in
+`moltsets.phone_tokens`, `treg.calls`, `gmaps.runs`). Units are **unlimited until a cap is set** in
 `BUDGET_CAPS`; once set, charges are serialized per unit with advisory locks and rejected
 with HTTP 402 when exceeded.
 

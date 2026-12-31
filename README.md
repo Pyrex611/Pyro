@@ -227,16 +227,17 @@ front of the dashboard and API routes.
 1. Set all required environment variables in Vercel, including `TREG_TOKEN`,
    `TREG_ROUTE_MAX_COST_USD`, and `CRON_SECRET`. Environment changes only apply to new
    deployments — push a commit or click Redeploy after editing variables.
-2. Migrations: production Vercel builds run `scripts/vercel-build.mjs`, which applies
-   `scripts/migrate.mjs` when `VERCEL_ENV=production` and `DATABASE_URL` is available, then
-   builds `apps/web`. Migration `0005` adds `background_jobs` and `workflow_schedules`.
-   You can still run `npm run migrate` manually against any database; it is idempotent.
+2. Migrations: production Vercel builds run `scripts/vercel-build.mjs` (invoked by the
+   `apps/web` build script), which applies `scripts/migrate.mjs` when `VERCEL_ENV=production`
+   and `DATABASE_URL` is available, then builds the Next.js app. Migration `0005` adds
+   `background_jobs` and `workflow_schedules`; `npm run migrate` remains idempotent for
+   manual runs.
 3. Set `PYRO_PUBLIC_URL` + `PYRO_WEBHOOK_SECRET` for durable Apify workflow callbacks.
 4. Set export endpoints/tokens to enable real dispatch.
-5. Confirm the cron job `/api/cron/tick` is registered in Vercel (from `apps/web/vercel.json`,
-   every 5 minutes) so background jobs, schedules, and waiting workflows advance without an
-   open dashboard. If the Vercel plan rejects sub-daily cron, relax the expression there and
-   use the Settings → "Run workers now" button or an external scheduler instead.
+5. Confirm the cron job `/api/cron/tick` is registered in Vercel from the root `vercel.json`.
+   Vercel Hobby permits only daily crons (`0 6 * * *`); Pro plans can tighten it to
+   `*/5 * * * *`. Use Settings → "Run workers now" or an external scheduler for more frequent
+   ticks on Hobby.
 6. Verify `/overview` and `/settings` show connected providers, `Treg.to` as active, and
    accurate budget/job/audit state; `GET /api/health` should report `healthy`.
 7. Complete `docs/PHASE0.md` items for the legacy scraper/key rotation.

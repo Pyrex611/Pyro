@@ -1,9 +1,0 @@
-{
-  "buildCommand": "node ../../scripts/vercel-build.mjs",
-  "crons": [
-    {
-      "path": "/api/cron/tick",
-      "schedule": "*/5 * * * *"
-    }
-  ]
-}

@@ -5,10 +5,10 @@ import { fileURLToPath } from "node:url";
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const isProduction = process.env.VERCEL_ENV === "production";
 
-function run(label, command, args) {
+function run(label, command, args, cwd = repoRoot) {
   console.log(`[VERCEL BUILD] ${label}`);
   const result = spawnSync(command, args, {
-    cwd: repoRoot,
+    cwd,
     stdio: "inherit",
     env: process.env,
     shell: process.platform === "win32",
@@ -26,4 +26,4 @@ if (isProduction && process.env.DATABASE_URL) {
   console.log(`[VERCEL BUILD] VERCEL_ENV=${process.env.VERCEL_ENV || "unset"}; skipping migrations.`);
 }
 
-run("Building apps/web", "npm", ["run", "build", "--workspace", "apps/web"]);
+run("Building apps/web", "npm", ["run", "build:next"], resolve(repoRoot, "apps/web"));

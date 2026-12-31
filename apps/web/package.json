@@ -5,8 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
-    "start": "next start"
+    "build": "node ../../scripts/vercel-build.mjs",
+    "start": "next start",
+    "build:next": "next build"
   },
   "dependencies": {
     "@pyro/core": "*",

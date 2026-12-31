@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getDbPool } from "@/lib/db";
 import { isNeonConfigured } from "@/lib/config";
+import { apiError, handleRouteError, isUuid } from "@/lib/api";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -8,7 +9,10 @@ export const dynamic = "force-dynamic";
 export async function GET(_req: NextRequest, { params }: { params: { id: string } }) {
   try {
     if (!isNeonConfigured()) {
-      return NextResponse.json({ error: "DATABASE_URL is missing" }, { status: 500 });
+      return apiError(500, "DATABASE_URL is missing", "config_error");
+    }
+    if (!isUuid(params.id)) {
+      return apiError(400, "Stage id must be a valid UUID", "validation_error");
     }
 
     const pool = getDbPool();
@@ -20,11 +24,11 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
     );
 
     if (!res.rows.length) {
-      return NextResponse.json({ error: "Pipeline stage not found or expired" }, { status: 404 });
+      return apiError(404, "Pipeline stage not found or expired", "not_found");
     }
 
     return NextResponse.json({ stage: res.rows[0] });
-  } catch (err: any) {
-    return NextResponse.json({ error: err.message }, { status: 500 });
+  } catch (err) {
+    return handleRouteError(err, "api.pipeline.stage_get_failed");
   }
 }

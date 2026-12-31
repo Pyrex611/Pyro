@@ -4,6 +4,7 @@ const { Pool } = pg;
 import { config } from "./config";
 
 declare global {
+  // eslint-disable-next-line no-var
   var _neonPool: pg.Pool | undefined;
 }
 

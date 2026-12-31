@@ -19,6 +19,7 @@ import {
   mapApifyDatasetItems,
 } from "@/lib/providers/apify";
 import { executeMoltsetsTool, executeTregTool, loadExcludedDomains } from "@/lib/provider-dispatch";
+import { notifyChange, WORKFLOW_CHANNEL } from "@/lib/realtime";
 import {
   getWorkflowDefinition,
   normalizeWorkflowInput,
@@ -1051,7 +1052,12 @@ export async function advanceWorkflowRun(runId: string): Promise<WorkflowRunDeta
     client.release();
   }
 
-  return getWorkflowRunDetail(runId);
+  const detail = await getWorkflowRunDetail(runId);
+  await notifyChange(pool, WORKFLOW_CHANNEL, {
+    workflowRunId: runId,
+    status: detail?.run.status ?? "unknown",
+  });
+  return detail;
 }
 
 export async function failWorkflowFromApifyEvent(
@@ -1082,5 +1088,7 @@ export async function failWorkflowFromApifyEvent(
     `UPDATE workflow_runs SET status = 'failed', error = $1, finished_at = NOW(), updated_at = NOW() WHERE id = $2`,
     [err.message, step.workflow_run_id]
   );
-  return { workflowRunId: String(step.workflow_run_id), status: "failed" };
+  const workflowRunId = String(step.workflow_run_id);
+  await notifyChange(pool, WORKFLOW_CHANNEL, { workflowRunId, status: "failed" });
+  return { workflowRunId, status: "failed" };
 }

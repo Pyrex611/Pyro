@@ -1,9 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { getDbPool } from "@/lib/db";
 import { isNeonConfigured } from "@/lib/config";
+import { apiError, handleRouteError, readJsonBody } from "@/lib/api";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+
+const MappingSchema = z.object({
+  sourceId: z.string().min(1).max(120),
+  mappings: z.record(z.string(), z.string()),
+  customDefinitions: z.array(z.unknown()).optional(),
+});
 
 export async function GET(req: NextRequest) {
   try {
@@ -12,7 +20,7 @@ export async function GET(req: NextRequest) {
     }
     const sourceId = req.nextUrl.searchParams.get("sourceId");
     if (!sourceId) {
-      return NextResponse.json({ error: "sourceId is required" }, { status: 400 });
+      return apiError(400, "sourceId is required", "validation_error");
     }
 
     const pool = getDbPool();
@@ -26,23 +34,20 @@ export async function GET(req: NextRequest) {
       mappings: rows[0]?.mappings || {},
       customDefinitions: rows[0]?.custom_definitions || [],
     });
-  } catch (err: any) {
-    return NextResponse.json({ error: err.message }, { status: 500 });
+  } catch (err) {
+    return handleRouteError(err, "api.mappings.get_failed");
   }
 }
 
 export async function POST(req: NextRequest) {
   try {
     if (!isNeonConfigured()) {
-      return NextResponse.json({ error: "DATABASE_URL is not configured" }, { status: 500 });
+      return apiError(500, "DATABASE_URL is not configured", "config_error");
     }
+    const parsed = await readJsonBody(req, MappingSchema);
+    if (!parsed.ok) return parsed.response;
+    const { sourceId, mappings, customDefinitions } = parsed.data;
     const pool = getDbPool();
-    const body = await req.json();
-    const { sourceId, mappings, customDefinitions } = body;
-
-    if (!sourceId || !mappings) {
-      return NextResponse.json({ error: "sourceId and mappings are required" }, { status: 400 });
-    }
 
     await pool.query(
       `INSERT INTO source_field_mappings (source_id, mappings, custom_definitions, updated_at)
@@ -55,7 +60,7 @@ export async function POST(req: NextRequest) {
     );
 
     return NextResponse.json({ ok: true, sourceId });
-  } catch (err: any) {
-    return NextResponse.json({ error: err.message }, { status: 500 });
+  } catch (err) {
+    return handleRouteError(err, "api.mappings.save_failed");
   }
 }

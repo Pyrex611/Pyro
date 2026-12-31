@@ -61,6 +61,15 @@ export default function SequencesPage() {
   useEffect(() => {
     loadSequences();
     loadRuns();
+    const source = new EventSource("/api/workflows/stream");
+    source.addEventListener("update", () => {
+      void loadRuns();
+    });
+    const fallback = setInterval(loadRuns, 30000);
+    return () => {
+      source.close();
+      clearInterval(fallback);
+    };
   }, []);
 
   useEffect(() => {

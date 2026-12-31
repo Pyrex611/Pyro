@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { config, isNeonConfigured } from "@/lib/config";
+import { apiError, handleRouteError, readJsonBody } from "@/lib/api";
 import {
   createWorkflowRun,
   listWorkflowRuns,
@@ -12,7 +13,7 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 const CreateWorkflowRunSchema = z.object({
-  workflowId: z.string().min(1),
+  workflowId: z.string().min(1).max(120),
   input: z.record(z.string(), z.unknown()).default({}),
 });
 
@@ -31,28 +32,19 @@ export async function GET() {
 export async function POST(req: NextRequest) {
   try {
     if (!isNeonConfigured()) {
-      return NextResponse.json(
-        { error: "DATABASE_URL is missing. Please configure it in your environment variables." },
-        { status: 500 }
-      );
+      return apiError(500, "DATABASE_URL is missing. Please configure it in your environment variables.", "config_error");
     }
 
-    const parsed = CreateWorkflowRunSchema.safeParse(await req.json().catch(() => null));
-    if (!parsed.success) {
-      return NextResponse.json(
-        { error: "Invalid workflow payload", details: parsed.error.issues.map((issue) => issue.message) },
-        { status: 400 }
-      );
-    }
+    const parsed = await readJsonBody(req, CreateWorkflowRunSchema);
+    if (!parsed.ok) return parsed.response;
 
     const callbackBaseUrl = config.publicUrl || req.nextUrl.origin;
     const detail = await createWorkflowRun(parsed.data.workflowId, parsed.data.input, callbackBaseUrl);
     return NextResponse.json(detail, { status: 201 });
-  } catch (err: any) {
+  } catch (err) {
     if (err instanceof WorkflowInputError) {
-      return NextResponse.json({ error: err.message }, { status: 400 });
+      return apiError(400, err.message, "validation_error");
     }
-    console.error("[POST /api/workflows/runs error]:", err);
-    return NextResponse.json({ error: err?.message || "Failed to create workflow run" }, { status: 500 });
+    return handleRouteError(err, "api.workflows.run_create_failed");
   }
 }

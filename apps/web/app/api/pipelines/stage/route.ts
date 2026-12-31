@@ -1,22 +1,26 @@
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { getDbPool } from "@/lib/db";
 import { isNeonConfigured } from "@/lib/config";
+import { apiError, handleRouteError, readJsonBody } from "@/lib/api";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+const StageSchema = z.object({
+  targetProvider: z.string().min(1).max(64),
+  targetTool: z.string().min(1).max(128),
+  payload: z.record(z.string(), z.unknown()),
+});
+
 export async function POST(req: NextRequest) {
   try {
     if (!isNeonConfigured()) {
-      return NextResponse.json({ error: "DATABASE_URL is missing" }, { status: 500 });
+      return apiError(500, "DATABASE_URL is missing", "config_error");
     }
-
-    const body = await req.json();
-    const { targetProvider, targetTool, payload } = body;
-
-    if (!targetProvider || !targetTool || !payload) {
-      return NextResponse.json({ error: "targetProvider, targetTool, and payload are required." }, { status: 400 });
-    }
+    const parsed = await readJsonBody(req, StageSchema);
+    if (!parsed.ok) return parsed.response;
+    const { targetProvider, targetTool, payload } = parsed.data;
 
     const pool = getDbPool();
     const res = await pool.query(
@@ -26,8 +30,7 @@ export async function POST(req: NextRequest) {
     );
 
     return NextResponse.json({ stageId: res.rows[0].id }, { status: 201 });
-  } catch (err: any) {
-    console.error("[PIPELINE STAGE ERROR]:", err);
-    return NextResponse.json({ error: err.message }, { status: 500 });
+  } catch (err) {
+    return handleRouteError(err, "api.pipeline.stage_failed");
   }
 }

@@ -26,6 +26,7 @@ export const config = {
   )
     .trim()
     .replace(/\/$/, ""),
+  cronSecret: (process.env.CRON_SECRET ?? "").trim(),
 };
 
 export const isNeonConfigured = () => config.databaseUrl.length > 0;

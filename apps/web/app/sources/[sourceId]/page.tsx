@@ -116,23 +116,42 @@ export default function DynamicSourcePage() {
 
   useEffect(() => {
     if (!runResult?.runId || runResult.status !== "running") return;
-    const interval = setInterval(async () => {
+    const runId = runResult.runId as string;
+    let cancelled = false;
+    let settled = false;
+    async function syncRun() {
+      if (settled) return;
       try {
-        const res = await fetch(`/api/runs/${runResult.runId}/sync`, { method: "POST" });
+        const res = await fetch(`/api/runs/${runId}/sync`, { method: "POST" });
         const data = await res.json().catch(() => null);
-        if (data?.status === "succeeded") {
+        if (cancelled || !data) return;
+        if (data.status === "succeeded") {
+          settled = true;
           setRunResult(data);
           setStatus("Run completed — discovered leads are in your database.");
           loadSourceHistory();
-          clearInterval(interval);
-        } else if (data?.status === "failed") {
+        } else if (data.status === "failed") {
+          settled = true;
           setError(data.error || "Run failed.");
           setRunResult(data);
-          clearInterval(interval);
         }
       } catch {}
-    }, 5000);
-    return () => clearInterval(interval);
+    }
+    const source = new EventSource(`/api/runs/${runId}/stream`);
+    source.addEventListener("ready", () => {
+      void syncRun();
+    });
+    source.addEventListener("update", () => {
+      void syncRun();
+    });
+    const fallback = setInterval(() => {
+      void syncRun();
+    }, 20_000);
+    return () => {
+      cancelled = true;
+      source.close();
+      clearInterval(fallback);
+    };
   }, [runResult?.runId, runResult?.status]);
 
   async function handleLaunch() {

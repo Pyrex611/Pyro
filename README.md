@@ -20,6 +20,7 @@ Useful commands:
 npm test             # vitest unit + contract suite
 npm run typecheck    # tsc --noEmit
 npm run build        # production build (Next.js)
+npm run lint         # ESLint (TypeScript + Prettier-compatible config)
 npm run migrate      # idempotent ordered SQL migrations
 npm run seed         # optional local seed
 ```
@@ -97,6 +98,25 @@ the summary step renders the resolved contacts as the final output. Shipped chai
 - **Company Sourcing → Decision-Maker Verified Email** — Treg company search → Anymail Finder decision-maker email
 - **Domains → Decision Makers → Verified Contacts** — paste domains → Treg people search → verified email → optional phone
 
+### Real-time updates
+
+Workflow and run state changes emit PostgreSQL `NOTIFY` events (`pyro_workflow`, `pyro_run`).
+Server-Sent Events routes (`/api/workflows/stream`, `/api/workflows/runs/[id]/stream`,
+`/api/runs/[id]/stream`) push those events to the UI, replacing 3–5s polling. The Apify webhook
+and Apify sync route emit updates on completion, and screens keep a low-frequency polling
+fallback for environments where streaming is unavailable.
+
+### Background jobs, schedules, and observability
+
+Long enrichments can be queued as durable jobs (`POST /api/enrich/jobs`, stored in
+`background_jobs`) with bounded retries and exponential backoff. `workflow_schedules` stores
+interval-based workflow runs. Both are processed by `GET/POST /api/cron/tick`, which also
+advances active workflows; `apps/web/vercel.json` schedules the tick every 5 minutes and the
+endpoint requires `Authorization: Bearer $CRON_SECRET` when `CRON_SECRET` is set. Settings
+shows recent jobs, can trigger a worker pass manually, and renders the audit log. Overview
+reports provider spend, cost per qualified lead, a 7-day spend trend, outcome funnel, and
+source-quality breakdown.
+
 ### Durable workflows
 
 Definitions live in `apps/web/lib/workflows/definitions.ts`; run state lives in
@@ -138,6 +158,7 @@ settings in production. Never commit secrets.
 | `APIFY_MAX_CHARGE_USD_PER_RUN` | No | Extra per-run USD ceiling passed to Apify |
 | `MOLTSETS_MAX_CONCURRENCY` | No | Max in-flight MoltSets requests (default 3) |
 | `TREG_ROUTE_MAX_COST_USD` | No | Per-call Treg ceiling (default 0.05 USD) |
+| `CRON_SECRET` | For cron | Bearer secret for `/api/cron/tick` (unset = open locally) |
 | `MIDAS_EXPORT_URL` / `MIDAS_EXPORT_TOKEN` | For Midas export | Real lead dispatch endpoint + bearer token |
 | `CRM_EXPORT_URL` / `CRM_EXPORT_TOKEN` | For CRM export | Generic CRM dispatch endpoint + token |
 | `GMAPS_SERVICE_URL` / `GMAPS_SERVICE_TOKEN` | No | Optional legacy self-hosted scraper |
@@ -160,6 +181,17 @@ settings in production. Never commit secrets.
 | `GET /api/workflows`, `GET/POST /api/workflows/runs` | Templates / launch workflow |
 | `GET /api/workflows/runs/[id]`, `POST .../advance` | Workflow state / continue |
 | `POST /api/webhooks/apify` | Apify completion webhook ingestion |
+| `GET /api/sequences` | List end-to-end sequence templates |
+| `GET /api/workflows/stream`, `GET /api/workflows/runs/[id]/stream`, `GET /api/runs/[id]/stream` | SSE streams backed by Postgres NOTIFY |
+| `GET/POST /api/enrich/jobs`, `GET /api/enrich/jobs/[id]` | Durable background enrichment jobs |
+| `GET/POST /api/schedules`, `PATCH/DELETE /api/schedules/[id]` | Interval workflow schedules |
+| `GET/POST /api/cron/tick` | Worker tick: due jobs, schedules, and active workflow advancement |
+| `GET /api/audit` | Recent audit log entries |
+
+## CI
+
+`.github/workflows/ci.yml` runs lint, typecheck, tests, and a production build on push/PR, plus
+an idempotent migration replay against a throwaway PostgreSQL 16 service.
 
 ## Conventions
 

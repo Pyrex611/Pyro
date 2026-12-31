@@ -5,12 +5,14 @@ import {
   isNeonConfigured,
   isApifyConfigured,
   isMoltsetsConfigured,
+  isTregConfigured,
 } from "@/lib/config";
 import { getDbPool } from "@/lib/db";
 import { getBudgetCaps } from "@/lib/budget";
 import { getMoltsetsAccountUsage, getMoltsetsBilling } from "@/lib/providers/moltsets";
 import { Icon } from "@/components/icons";
 import { PageHeader } from "@/components/ui";
+import { WorkersButton } from "@/components/workers-button";
 
 function StatusPill({ ok, okLabel, missingLabel }: { ok: boolean; okLabel: string; missingLabel: string }) {
   return (
@@ -35,6 +37,7 @@ export default async function SettingsPage() {
   const dbOk = dbStatus === "Connected";
   const apifyOk = isApifyConfigured();
   const moltsetsOk = isMoltsetsConfigured();
+  const tregOk = isTregConfigured();
 
   let caps: Record<string, number> = {};
   let capsError: string | null = null;
@@ -52,6 +55,25 @@ export default async function SettingsPage() {
       getMoltsetsAccountUsage(),
       getMoltsetsBilling(),
     ]);
+  }
+
+  let jobs: any[] = [];
+  let auditEntries: any[] = [];
+  if (dbOk) {
+    const pool = getDbPool();
+    jobs = await pool
+      .query(
+        `SELECT id, kind, status, attempts, max_attempts, error, created_at, finished_at
+         FROM background_jobs ORDER BY created_at DESC LIMIT 10`
+      )
+      .then((res) => res.rows)
+      .catch(() => []);
+    auditEntries = await pool
+      .query(
+        `SELECT id, action, actor, details, created_at FROM audit_log ORDER BY created_at DESC LIMIT 20`
+      )
+      .then((res) => res.rows)
+      .catch(() => []);
   }
 
   const runtimeChecks = [
@@ -136,6 +158,16 @@ export default async function SettingsPage() {
             <StatusPill ok={apifyOk} okLabel="APIFY_TOKEN active" missingLabel="Missing APIFY_TOKEN" />
           </div>
 
+          <div className="flex flex-wrap items-center justify-between gap-3 py-3">
+            <div>
+              <div className="text-[13px] font-medium text-ink">Treg.to Tool Gateway</div>
+              <div className="mt-0.5 text-[11px] text-ink-muted">
+                Routed clinic discovery, people search, verified emails, phones, and decision-maker emails
+              </div>
+            </div>
+            <StatusPill ok={tregOk} okLabel="TREG_TOKEN active" missingLabel="Missing TREG_TOKEN" />
+          </div>
+
           <div className="space-y-3 py-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
@@ -194,6 +226,97 @@ export default async function SettingsPage() {
             )}
           </div>
         </div>
+      </section>
+
+      <section className="card space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Icon.activity size={16} className="text-brand" />
+            <h2 className="section-title">Background jobs</h2>
+          </div>
+          <WorkersButton />
+        </div>
+        <p className="text-xs leading-5 text-ink-muted">
+          Long enrichments run as durable jobs so dropped connections cannot strand paid provider work. The cron
+          endpoint <code className="rounded bg-[var(--surface-3)] px-1 py-0.5 font-mono text-[11px]">/api/cron/tick</code>{" "}
+          processes due jobs and schedules when a secret is configured.
+        </p>
+        {jobs.length === 0 ? (
+          <p className="text-xs text-ink-muted">No background jobs yet.</p>
+        ) : (
+          <div className="table-wrap">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Job</th>
+                  <th>Kind</th>
+                  <th>Status</th>
+                  <th>Attempts</th>
+                  <th>Created</th>
+                </tr>
+              </thead>
+              <tbody>
+                {jobs.map((job) => (
+                  <tr key={job.id}>
+                    <td className="font-mono text-[11px] text-brand">{String(job.id).slice(0, 8)}</td>
+                    <td className="text-xs text-ink">{job.kind}</td>
+                    <td>
+                      <span
+                        className={`badge ${
+                          job.status === "succeeded"
+                            ? "badge-success"
+                            : job.status === "failed"
+                              ? "badge-danger"
+                              : job.status === "running"
+                                ? "badge-info"
+                                : "badge-neutral"
+                        }`}
+                      >
+                        {job.status}
+                      </span>
+                    </td>
+                    <td className="tabular-nums text-xs text-ink-secondary">
+                      {job.attempts}/{job.max_attempts}
+                    </td>
+                    <td className="whitespace-nowrap text-xs text-ink-muted">
+                      {new Date(job.created_at).toLocaleString()}
+                      {job.error && <div className="max-w-xs truncate text-[var(--danger)]">{job.error}</div>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <section className="card space-y-3">
+        <div className="flex items-center gap-2">
+          <Icon.shield size={16} className="text-plum" />
+          <h2 className="section-title">Audit log</h2>
+        </div>
+        {auditEntries.length === 0 ? (
+          <p className="text-xs leading-5 text-ink-muted">
+            No audit entries yet. Exports, outcomes, enrichment jobs, schedules, and deletions are recorded here.
+          </p>
+        ) : (
+          <div className="divide-y divide-[var(--border)] text-xs">
+            {auditEntries.map((entry) => (
+              <div key={entry.id} className="flex flex-wrap items-start justify-between gap-2 py-2 first:pt-0 last:pb-0">
+                <div className="min-w-0">
+                  <span className="font-medium text-ink">{entry.action}</span>
+                  <span className="ml-2 text-ink-muted">{entry.actor}</span>
+                  <div className="mt-0.5 break-all font-mono text-[11px] text-ink-muted">
+                    {JSON.stringify(entry.details)}
+                  </div>
+                </div>
+                <span className="whitespace-nowrap text-[11px] text-ink-muted">
+                  {new Date(entry.created_at).toLocaleString()}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
       </section>
 
       <section className="card space-y-3">

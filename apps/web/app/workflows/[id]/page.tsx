@@ -109,7 +109,6 @@ function ResultsTable({ results }: { results: ResultRow[] }) {
           <tbody>
             {results.map((row) => {
               const contacts = row.contacts && row.contacts.length ? row.contacts : [];
-              const primary = contacts[0];
               return (
                 <tr key={row.id}>
                   <td className="text-xs font-medium text-ink">
@@ -242,11 +241,22 @@ export default function WorkflowRunPage() {
 
   useEffect(() => {
     if (!active) return;
-    const timer = setInterval(() => {
+    const source = new EventSource(`/api/workflows/runs/${runId}/stream`);
+    source.addEventListener("ready", () => {
       void advance();
-    }, 4000);
-    return () => clearInterval(timer);
-  }, [active, advance]);
+    });
+    source.addEventListener("update", () => {
+      void advance();
+    });
+    // Fallback for environments without LISTEN/NOTIFY (e.g. pooled connections).
+    const fallback = setInterval(() => {
+      void advance();
+    }, 20_000);
+    return () => {
+      source.close();
+      clearInterval(fallback);
+    };
+  }, [active, advance, runId]);
 
   if (loading) {
     return (

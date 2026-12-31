@@ -1,18 +1,23 @@
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { config, isNeonConfigured } from "@/lib/config";
 import { getDbPool } from "@/lib/db";
+import { apiError, handleRouteError, readJsonBody } from "@/lib/api";
 import {
   buildSuppressionIndex,
   dispatchExport,
+  EXPORT_TARGETS,
   exportLeadRow,
-  isExportTarget,
   preflightExport,
 } from "@/lib/exports";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const ExportSchema = z.object({
+  target: z.enum(EXPORT_TARGETS),
+  leadIds: z.array(z.string().uuid()).min(1).max(1000),
+});
 
 export async function GET() {
   try {
@@ -23,8 +28,8 @@ export async function GET() {
        FROM exports ORDER BY created_at DESC LIMIT 50`
     );
     return NextResponse.json({ exports: rows });
-  } catch (err: any) {
-    return NextResponse.json({ error: err.message }, { status: 500 });
+  } catch (err) {
+    return handleRouteError(err, "api.exports.list_failed");
   }
 }
 
@@ -32,26 +37,12 @@ export async function POST(req: NextRequest) {
   let exportId: string | null = null;
   try {
     if (!isNeonConfigured()) {
-      return NextResponse.json({ error: "DATABASE_URL is not configured" }, { status: 500 });
+      return apiError(500, "DATABASE_URL is not configured", "config_error");
     }
-    const body = await req.json().catch(() => null);
-    if (!body || typeof body !== "object") {
-      return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
-    }
-    const { target, leadIds } = body as { target?: unknown; leadIds?: unknown };
-    if (!isExportTarget(target)) {
-      return NextResponse.json({ error: "target must be one of: midas, crm, csv" }, { status: 400 });
-    }
-    if (!Array.isArray(leadIds) || leadIds.length === 0) {
-      return NextResponse.json({ error: "leadIds must be a non-empty array" }, { status: 400 });
-    }
-    if (leadIds.length > 1000) {
-      return NextResponse.json({ error: "leadIds is limited to 1000 leads per export" }, { status: 400 });
-    }
-    const ids = Array.from(new Set(leadIds.map(String)));
-    if (!ids.every((id) => UUID_RE.test(id))) {
-      return NextResponse.json({ error: "Every leadId must be a valid UUID" }, { status: 400 });
-    }
+    const parsed = await readJsonBody(req, ExportSchema);
+    if (!parsed.ok) return parsed.response;
+    const { target } = parsed.data;
+    const ids = Array.from(new Set(parsed.data.leadIds));
 
     const pool = getDbPool();
     const leadsRes = await pool.query(
@@ -61,7 +52,7 @@ export async function POST(req: NextRequest) {
       [ids]
     );
     if (!leadsRes.rows.length) {
-      return NextResponse.json({ error: "No matching leads found" }, { status: 404 });
+      return apiError(404, "No matching leads found", "not_found");
     }
 
     const suppRes = await pool.query(`SELECT kind, value FROM suppression`);
@@ -70,10 +61,9 @@ export async function POST(req: NextRequest) {
     const { allowed, skipped } = preflightExport(rows, suppression);
 
     if (!allowed.length) {
-      return NextResponse.json(
-        { error: "All selected leads are suppressed and cannot be exported.", skipped },
-        { status: 422 }
-      );
+      return apiError(422, "All selected leads are suppressed and cannot be exported.", "all_suppressed", {
+        skipped,
+      });
     }
 
     const created = await pool.query(
@@ -101,7 +91,14 @@ export async function POST(req: NextRequest) {
         [JSON.stringify({ exportId, target, count: allowed.length, skipped: skipped.length, error: result.error })]
       );
       return NextResponse.json(
-        { ok: false, error: result.error ?? "Export failed", exportId, target, skipped },
+        {
+          ok: false,
+          error: result.error ?? "Export failed",
+          code: "dispatch_failed",
+          exportId,
+          target,
+          skipped,
+        },
         { status: 502 }
       );
     }
@@ -135,16 +132,16 @@ export async function POST(req: NextRequest) {
       },
       { status: 201 }
     );
-  } catch (err: any) {
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
     if (exportId) {
       await getDbPool()
         .query(
           `UPDATE exports SET status = 'failed', error = $1, completed_at = NOW() WHERE id = $2 AND status = 'pending'`,
-          [err.message, exportId]
+          [message, exportId]
         )
         .catch(() => {});
     }
-    console.error("[POST /api/exports error]:", err);
-    return NextResponse.json({ error: err?.message || "Export failed" }, { status: 500 });
+    return handleRouteError(err, "api.exports.create_failed", { exportId });
   }
 }

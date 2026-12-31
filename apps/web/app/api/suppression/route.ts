@@ -1,9 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { getDbPool } from "@/lib/db";
 import { isNeonConfigured } from "@/lib/config";
+import { apiError, handleRouteError, readJsonBody } from "@/lib/api";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+
+const SuppressionSchema = z.object({
+  kind: z.enum(["email", "domain", "phone"]),
+  value: z.string().trim().min(1).max(320),
+  reason: z.string().max(500).optional(),
+});
 
 export async function GET(req: NextRequest) {
   try {
@@ -23,24 +31,20 @@ export async function GET(req: NextRequest) {
 
     const { rows } = await pool.query(sql, params);
     return NextResponse.json({ items: rows, count: rows.length });
-  } catch (err: any) {
-    return NextResponse.json({ error: err.message }, { status: 500 });
+  } catch (err) {
+    return handleRouteError(err, "api.suppression.list_failed");
   }
 }
 
 export async function POST(req: NextRequest) {
   try {
-    const pool = getDbPool();
-    const body = await req.json();
-    const { kind, value, reason } = body;
+    if (!isNeonConfigured()) return apiError(500, "DATABASE_URL is not configured", "config_error");
+    const parsed = await readJsonBody(req, SuppressionSchema);
+    if (!parsed.ok) return parsed.response;
+    const { kind, value, reason } = parsed.data;
+    const cleanValue = value.toLowerCase();
 
-    if (!kind || !value) {
-      return NextResponse.json({ error: "kind and value are required" }, { status: 400 });
-    }
-
-    const cleanValue = String(value).trim().toLowerCase();
-
-    await pool.query(
+    await getDbPool().query(
       `INSERT INTO suppression (kind, value, reason)
        VALUES ($1, $2, $3)
        ON CONFLICT (kind, value) DO UPDATE SET reason = EXCLUDED.reason`,
@@ -48,22 +52,22 @@ export async function POST(req: NextRequest) {
     );
 
     return NextResponse.json({ ok: true, value: cleanValue }, { status: 201 });
-  } catch (err: any) {
-    return NextResponse.json({ error: err.message }, { status: 500 });
+  } catch (err) {
+    return handleRouteError(err, "api.suppression.add_failed");
   }
 }
 
 export async function DELETE(req: NextRequest) {
   try {
-    const pool = getDbPool();
+    if (!isNeonConfigured()) return apiError(500, "DATABASE_URL is not configured", "config_error");
     const id = req.nextUrl.searchParams.get("id");
-    if (!id) {
-      return NextResponse.json({ error: "id is required" }, { status: 400 });
+    if (!id || !/^\d+$/.test(id)) {
+      return apiError(400, "id must be a numeric suppression id", "validation_error");
     }
 
-    await pool.query(`DELETE FROM suppression WHERE id = $1`, [id]);
+    await getDbPool().query(`DELETE FROM suppression WHERE id = $1`, [id]);
     return NextResponse.json({ ok: true });
-  } catch (err: any) {
-    return NextResponse.json({ error: err.message }, { status: 500 });
+  } catch (err) {
+    return handleRouteError(err, "api.suppression.delete_failed");
   }
 }

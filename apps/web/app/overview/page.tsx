@@ -26,12 +26,27 @@ interface RecentWorkflow {
   created_at: string;
 }
 
+interface SpendDay {
+  day: string;
+  usd: number;
+}
+
+interface SourceQuality {
+  source: string;
+  leads: number;
+  qualified: number;
+}
+
+const FUNNEL_STAGES = ["contacted", "replied", "meeting_booked", "meeting_held", "won", "lost"] as const;
+
 export default async function OverviewPage() {
   let totalLeads = 0;
   let qualifiedLeads = 0;
   let activeRuns = 0;
   let activeWorkflows = 0;
-  let apifySpendUsd = 0;
+  let totalSpendUsd = 0;
+  let spendTrend: SpendDay[] = [];
+  let sourceQuality: SourceQuality[] = [];
   let recentRuns: RecentRun[] = [];
   let recentWorkflows: RecentWorkflow[] = [];
   let outcomeSummary: OutcomeSummary | null = null;
@@ -40,21 +55,48 @@ export default async function OverviewPage() {
   if (isNeonConfigured()) {
     try {
       const pool = getDbPool();
-      const [leadRes, qualRes, runRes, spendRes, recentRunsRes] = await Promise.all([
+      const [leadRes, qualRes, runRes, spendRes, recentRunsRes, trendRes, qualityRes] = await Promise.all([
         pool.query(`SELECT COUNT(*)::int AS count FROM leads`),
         pool.query(`SELECT COUNT(*)::int AS count FROM leads WHERE score >= 75`),
         pool.query(`SELECT COUNT(*)::int AS count FROM runs WHERE status IN ('queued', 'running')`),
         pool
-          .query(`SELECT COALESCE(SUM((spend->>'apifyUsd')::numeric), 0)::double precision AS usd FROM runs WHERE spend ? 'apifyUsd'`)
+          .query(
+            `SELECT COALESCE(SUM(COALESCE((spend->>'apifyUsd')::numeric, 0) + COALESCE((spend->>'tregUsd')::numeric, 0)), 0)::double precision AS usd FROM runs`
+          )
           .catch(() => ({ rows: [{ usd: 0 }] })),
         pool.query(
           `SELECT id, source_id, status, records_deduped, created_at FROM runs ORDER BY created_at DESC LIMIT 5`
         ),
+        pool
+          .query(
+            `SELECT to_char(d.day, 'YYYY-MM-DD') AS day,
+                    COALESCE(SUM(COALESCE((r.spend->>'apifyUsd')::numeric, 0) + COALESCE((r.spend->>'tregUsd')::numeric, 0)), 0)::double precision AS usd
+             FROM generate_series(CURRENT_DATE - INTERVAL '6 days', CURRENT_DATE, '1 day') d(day)
+             LEFT JOIN runs r ON r.created_at >= d.day AND r.created_at < d.day + INTERVAL '1 day'
+             GROUP BY d.day ORDER BY d.day ASC`
+          )
+          .catch(() => ({ rows: [] })),
+        pool
+          .query(
+            `SELECT split_part(ls.source_id, ':', 1) AS source,
+                    COUNT(DISTINCT l.id)::int AS leads,
+                    COUNT(DISTINCT l.id) FILTER (WHERE l.score >= 75)::int AS qualified
+             FROM lead_sources ls
+             JOIN leads l ON l.id = ls.lead_id
+             GROUP BY 1 ORDER BY leads DESC LIMIT 8`
+          )
+          .catch(() => ({ rows: [] })),
       ]);
       totalLeads = Number(leadRes.rows[0]?.count ?? 0);
       qualifiedLeads = Number(qualRes.rows[0]?.count ?? 0);
       activeRuns = Number(runRes.rows[0]?.count ?? 0);
-      apifySpendUsd = Number(spendRes.rows[0]?.usd ?? 0);
+      totalSpendUsd = Number(spendRes.rows[0]?.usd ?? 0);
+      spendTrend = trendRes.rows.map((row: any) => ({ day: String(row.day), usd: Number(row.usd ?? 0) }));
+      sourceQuality = qualityRes.rows.map((row: any) => ({
+        source: String(row.source || "unknown"),
+        leads: Number(row.leads ?? 0),
+        qualified: Number(row.qualified ?? 0),
+      }));
       recentRuns = recentRunsRes.rows as RecentRun[];
     } catch (err: any) {
       dbError = err?.message ?? "Database query failed";
@@ -90,6 +132,10 @@ export default async function OverviewPage() {
   }
 
   const qualifiedPct = totalLeads > 0 ? Math.round((qualifiedLeads / totalLeads) * 100) : 0;
+  const costPerQualified = qualifiedLeads > 0 ? totalSpendUsd / qualifiedLeads : 0;
+  const spendMax = Math.max(...spendTrend.map((day) => day.usd), 0.01);
+  const sourceMax = Math.max(...sourceQuality.map((row) => row.leads), 1);
+  const funnelMax = Math.max(1, ...FUNNEL_STAGES.map((stage) => outcomeSummary?.byStage?.[stage] ?? 0));
 
   const quickActions = [
     {
@@ -160,9 +206,13 @@ export default async function OverviewPage() {
           tone="plum"
         />
         <StatCard
-          label="Apify spend"
-          value={`$${apifySpendUsd.toFixed(2)}`}
-          hint="Recorded across completed runs"
+          label="Provider spend"
+          value={`$${totalSpendUsd.toFixed(2)}`}
+          hint={
+            qualifiedLeads > 0
+              ? `$${costPerQualified.toFixed(2)} per qualified lead`
+              : "Apify + Treg spend across runs"
+          }
           icon={<Icon.bolt size={17} />}
         />
       </div>
@@ -252,6 +302,74 @@ export default async function OverviewPage() {
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <section className="card space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Icon.bolt size={16} className="text-brand" />
+              <h2 className="section-title">Spend — last 7 days</h2>
+            </div>
+            <span className="text-[11px] text-ink-muted">${totalSpendUsd.toFixed(2)} total</span>
+          </div>
+          {spendTrend.length === 0 ? (
+            <p className="text-xs text-ink-muted">No spend recorded yet.</p>
+          ) : (
+            <div className="flex h-32 items-end gap-2">
+              {spendTrend.map((day) => (
+                <div key={day.day} className="flex min-w-0 flex-1 flex-col items-center gap-1">
+                  <div
+                    className="w-full rounded-t-md"
+                    style={{
+                      height: `${Math.max(4, Math.round((day.usd / spendMax) * 96))}px`,
+                      backgroundColor: "var(--accent)",
+                      opacity: day.usd > 0 ? 0.85 : 0.25,
+                    }}
+                    title={`${day.day}: $${day.usd.toFixed(4)}`}
+                  />
+                  <span className="text-[10px] text-ink-muted">{day.day.slice(5)}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <section className="card space-y-3">
+          <div className="flex items-center gap-2">
+            <Icon.layers size={16} className="text-plum" />
+            <h2 className="section-title">Source quality</h2>
+          </div>
+          {sourceQuality.length === 0 ? (
+            <p className="text-xs text-ink-muted">No sourced leads yet.</p>
+          ) : (
+            <div className="space-y-2.5">
+              {sourceQuality.map((row) => {
+                const pct = Math.round((row.qualified / Math.max(row.leads, 1)) * 100);
+                return (
+                  <div key={row.source} className="space-y-1">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="font-mono text-ink-secondary">{row.source}</span>
+                      <span className="text-ink-muted">
+                        {row.qualified}/{row.leads} qualified · {pct}%
+                      </span>
+                    </div>
+                    <div className="h-2 overflow-hidden rounded-full bg-[var(--surface-3)]">
+                      <div
+                        className="h-full rounded-full"
+                        style={{
+                          width: `${Math.max(2, Math.round((row.leads / sourceMax) * 100))}%`,
+                          backgroundColor: "var(--accent-2)",
+                        }}
+                        title={`${row.source}: ${row.leads} leads, ${row.qualified} qualified`}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <section className="card space-y-3">
           <div className="flex items-center gap-2">
             <Icon.bolt size={16} className="text-brand" />
             <h2 className="section-title">Quick actions</h2>
@@ -300,6 +418,26 @@ export default async function OverviewPage() {
                   <div className="eyebrow">Won</div>
                   <div className="mt-1 text-xl font-semibold text-plum">{outcomeSummary.won}</div>
                 </div>
+              </div>
+              <div className="space-y-1.5">
+                {FUNNEL_STAGES.map((stage) => {
+                  const count = outcomeSummary?.byStage?.[stage] ?? 0;
+                  return (
+                    <div key={stage} className="flex items-center gap-2 text-[11px]">
+                      <span className="w-24 shrink-0 capitalize text-ink-muted">{stage.replace(/_/g, " ")}</span>
+                      <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[var(--surface-3)]">
+                        <div
+                          className="h-full rounded-full"
+                          style={{
+                            width: `${count > 0 ? Math.max(4, Math.round((count / funnelMax) * 100)) : 0}%`,
+                            backgroundColor: stage === "won" ? "var(--accent-2)" : "var(--accent)",
+                          }}
+                        />
+                      </div>
+                      <span className="w-6 text-right font-medium text-ink-secondary">{count}</span>
+                    </div>
+                  );
+                })}
               </div>
               <div className="text-[11px] text-ink-muted">
                 {formatNumber(outcomeSummary.total)} lead(s) with recorded outcomes · $

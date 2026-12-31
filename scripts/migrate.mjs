@@ -90,9 +90,10 @@ if (parsedUrl.searchParams.get("sslmode") === "require" && !parsedUrl.searchPara
   connectionString = parsedUrl.toString();
 }
 
+const isLocalHost = ["localhost", "127.0.0.1", "::1"].includes(parsedUrl.hostname);
 const pool = new Pool({
   connectionString,
-  ssl: { rejectUnauthorized: false },
+  ...(isLocalHost ? {} : { ssl: { rejectUnauthorized: false } }),
   lookup: customLookup, // Bypasses local ISP DNS failures
 });
 

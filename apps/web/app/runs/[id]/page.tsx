@@ -56,10 +56,16 @@ export default function RunDetailPage({ params }: PageProps) {
   }, [id, view]);
 
   useEffect(() => {
-    if (run?.status === "running" || run?.status === "queued") {
-      const interval = setInterval(loadData, 3000);
-      return () => clearInterval(interval);
-    }
+    if (run?.status !== "running" && run?.status !== "queued") return;
+    const source = new EventSource(`/api/runs/${id}/stream`);
+    source.addEventListener("update", () => {
+      void loadData();
+    });
+    const fallback = setInterval(loadData, 20_000);
+    return () => {
+      source.close();
+      clearInterval(fallback);
+    };
   }, [id, run?.status, view]);
 
   function toggleSelectAll() {

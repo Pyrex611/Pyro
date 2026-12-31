@@ -49,6 +49,11 @@ export default function WorkflowsPage() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [runsLoading, setRunsLoading] = useState(true);
+  const [schedules, setSchedules] = useState<any[]>([]);
+  const [scheduleName, setScheduleName] = useState("");
+  const [scheduleInterval, setScheduleInterval] = useState(1440);
+  const [scheduling, setScheduling] = useState(false);
+  const [scheduleMessage, setScheduleMessage] = useState<string | null>(null);
 
   const selected = useMemo(
     () => workflows.find((workflow) => workflow.id === selectedId),
@@ -58,8 +63,16 @@ export default function WorkflowsPage() {
   useEffect(() => {
     loadWorkflows();
     loadRuns();
-    const timer = setInterval(loadRuns, 5000);
-    return () => clearInterval(timer);
+    loadSchedules();
+    const source = new EventSource("/api/workflows/stream");
+    source.addEventListener("update", () => {
+      void loadRuns();
+    });
+    const fallback = setInterval(loadRuns, 30000);
+    return () => {
+      source.close();
+      clearInterval(fallback);
+    };
   }, []);
 
   useEffect(() => {
@@ -93,6 +106,56 @@ export default function WorkflowsPage() {
     } finally {
       setRunsLoading(false);
     }
+  }
+
+  async function loadSchedules() {
+    try {
+      const res = await fetch("/api/schedules");
+      if (!res.ok) return;
+      const data = await res.json();
+      setSchedules(data.schedules || []);
+    } catch {}
+  }
+
+  async function handleSchedule() {
+    if (!selected) return;
+    setScheduling(true);
+    setScheduleMessage(null);
+    try {
+      const res = await fetch("/api/schedules", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          name: scheduleName.trim() || `${selected.name} schedule`,
+          workflowId: selected.id,
+          input: formData,
+          intervalMinutes: Number(scheduleInterval),
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(data?.error || "Failed to create schedule");
+      setScheduleMessage("Schedule created — the cron worker will launch it automatically.");
+      setScheduleName("");
+      await loadSchedules();
+    } catch (err: any) {
+      setScheduleMessage(err.message);
+    } finally {
+      setScheduling(false);
+    }
+  }
+
+  async function toggleSchedule(schedule: any) {
+    await fetch(`/api/schedules/${schedule.id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ enabled: !schedule.enabled }),
+    }).catch(() => {});
+    await loadSchedules();
+  }
+
+  async function removeSchedule(schedule: any) {
+    await fetch(`/api/schedules/${schedule.id}`, { method: "DELETE" }).catch(() => {});
+    await loadSchedules();
   }
 
   function handleField(field: FieldDefinition, value: string) {
@@ -270,6 +333,51 @@ export default function WorkflowsPage() {
                   </button>
                 </div>
               </form>
+
+              <div className="rounded-xl border border-plum-border bg-plum-subtle/60 p-4">
+                <div className="eyebrow mb-2">Schedule this template</div>
+                <div className="flex flex-wrap items-end gap-2">
+                  <div className="min-w-[180px] flex-1">
+                    <label className="label" htmlFor="schedule-name">
+                      Schedule name
+                    </label>
+                    <input
+                      id="schedule-name"
+                      type="text"
+                      value={scheduleName}
+                      onChange={(e) => setScheduleName(e.target.value)}
+                      placeholder={`${selected.name} schedule`}
+                      className="input"
+                    />
+                  </div>
+                  <div>
+                    <label className="label" htmlFor="schedule-interval">
+                      Interval
+                    </label>
+                    <select
+                      id="schedule-interval"
+                      value={scheduleInterval}
+                      onChange={(e) => setScheduleInterval(Number(e.target.value))}
+                      className="select"
+                    >
+                      <option value={60}>Every hour</option>
+                      <option value={360}>Every 6 hours</option>
+                      <option value={1440}>Daily</option>
+                      <option value={10080}>Weekly</option>
+                    </select>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleSchedule}
+                    disabled={scheduling}
+                    className="btn btn-secondary"
+                  >
+                    {scheduling ? <Spinner size={14} /> : <Icon.clock size={14} />}
+                    {scheduling ? "Scheduling..." : "Schedule"}
+                  </button>
+                </div>
+                {scheduleMessage && <p className="mt-2 text-[11px] font-medium text-ink-secondary">{scheduleMessage}</p>}
+              </div>
             </>
           ) : (
             <EmptyState
@@ -278,6 +386,70 @@ export default function WorkflowsPage() {
               description="Choose a workflow template to configure inputs and launch it."
             />
           )}
+        </div>
+      </div>
+
+      <div className="card overflow-hidden p-0">
+        <div className="card-header">
+          <h2 className="section-title">Scheduled runs</h2>
+          <span className="text-xs text-ink-muted">{schedules.length} schedule(s)</span>
+        </div>
+        <div className="table-wrap">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Workflow</th>
+                <th>Interval</th>
+                <th>Next run</th>
+                <th>Last run</th>
+                <th>Status</th>
+                <th className="text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {schedules.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="table-empty">
+                    <EmptyState
+                      icon={<Icon.clock size={18} />}
+                      title="No schedules yet"
+                      description="Schedule the selected template above to launch it automatically."
+                    />
+                  </td>
+                </tr>
+              ) : (
+                schedules.map((schedule) => (
+                  <tr key={schedule.id}>
+                    <td className="text-xs font-medium text-ink">{schedule.name}</td>
+                    <td className="font-mono text-[11px] text-ink-secondary">{schedule.workflow_id}</td>
+                    <td className="text-xs text-ink-secondary">{schedule.interval_minutes} min</td>
+                    <td className="whitespace-nowrap text-xs text-ink-muted">
+                      {new Date(schedule.next_run_at).toLocaleString()}
+                    </td>
+                    <td className="whitespace-nowrap text-xs text-ink-muted">
+                      {schedule.last_run_at ? new Date(schedule.last_run_at).toLocaleString() : "—"}
+                    </td>
+                    <td>
+                      <span className={`badge ${schedule.enabled ? "badge-success" : "badge-neutral"}`}>
+                        {schedule.enabled ? "Enabled" : "Paused"}
+                      </span>
+                    </td>
+                    <td className="text-right">
+                      <div className="flex justify-end gap-1">
+                        <button type="button" onClick={() => toggleSchedule(schedule)} className="btn btn-ghost btn-sm">
+                          {schedule.enabled ? "Pause" : "Enable"}
+                        </button>
+                        <button type="button" onClick={() => removeSchedule(schedule)} className="btn btn-ghost btn-sm text-[var(--danger)]">
+                          <Icon.trash size={13} />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
         </div>
       </div>
 

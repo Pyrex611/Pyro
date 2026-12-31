@@ -36,6 +36,7 @@ Provider and integration variables (all optional depending on which features you
 APIFY_TOKEN=
 MOLTSETS_API_KEY=
 TREG_TOKEN=
+CRON_SECRET=
 PYRO_WEBHOOK_SECRET=
 PYRO_PUBLIC_URL=
 BUDGET_CAPS={}

@@ -41,6 +41,7 @@ export default function LeadsPage() {
   const [deleting, setDeleting] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [queueingEnrich, setQueueingEnrich] = useState(false);
   const [actionMessage, setActionMessage] = useState<{ tone: "success" | "danger"; text: string } | null>(null);
 
   const [outcomeStage, setOutcomeStage] = useState<string>("contacted");
@@ -183,6 +184,33 @@ export default function LeadsPage() {
     if (next.has(id)) next.delete(id);
     else next.add(id);
     setSelectedIds(next);
+  }
+
+  async function queueEnrichSelected() {
+    if (!selectedIds.size) return;
+    setQueueingEnrich(true);
+    setActionMessage(null);
+    try {
+      const res = await fetch("/api/enrich/jobs", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          entityType: view === "companies" ? "company" : "personnel",
+          entityIds: Array.from(selectedIds),
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(data?.error || "Failed to queue enrichment");
+      setActionMessage({
+        tone: "success",
+        text: `Queued ${data.queued} enrichment job(s). Background workers will process them durably.`,
+      });
+      setSelectedIds(new Set());
+    } catch (err: any) {
+      setActionMessage({ tone: "danger", text: err.message });
+    } finally {
+      setQueueingEnrich(false);
+    }
   }
 
   async function handleDeleteSelected() {
@@ -610,6 +638,15 @@ export default function LeadsPage() {
         <div className="floating-bar fixed bottom-5 left-1/2 z-40 flex max-w-[calc(100vw-2rem)] flex-wrap items-center gap-2 rounded-2xl border border-[var(--border)] bg-surface px-3 py-2.5 shadow-[var(--shadow-lg)]">
           <span className="px-1 text-xs font-semibold text-brand">{selectedIds.size} selected</span>
           <span className="hidden h-4 w-px bg-[var(--border)] sm:block" />
+          <button
+            type="button"
+            onClick={queueEnrichSelected}
+            disabled={queueingEnrich}
+            className="btn btn-secondary btn-sm"
+          >
+            {queueingEnrich ? <Spinner size={13} /> : <Icon.sparkles size={14} />}
+            {queueingEnrich ? "Queueing..." : "Enrich"}
+          </button>
           <button type="button" onClick={exportSelectedCsv} className="btn btn-secondary btn-sm">
             <Icon.download size={14} />
             CSV

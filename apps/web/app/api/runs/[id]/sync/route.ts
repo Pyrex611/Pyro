@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getDbPool } from "@/lib/db";
+import { notifyChange, RUN_CHANNEL } from "@/lib/realtime";
 import { config, isNeonConfigured } from "@/lib/config";
 import { NeonStore } from "@pyro/core";
 import {
@@ -73,6 +74,7 @@ export async function POST(_req: NextRequest, { params }: { params: { id: string
         `UPDATE runs SET status = 'failed', error = $1, finished_at = NOW() WHERE id = $2`,
         [`Apify run terminated with status: ${apifyInfo.status}`, runId]
       );
+      await notifyChange(pool, RUN_CHANNEL, { runId, status: "failed" });
       return NextResponse.json({
         runId,
         status: "failed",
@@ -101,6 +103,8 @@ export async function POST(_req: NextRequest, { params }: { params: { id: string
         runId,
       ]
     );
+
+    await notifyChange(pool, RUN_CHANNEL, { runId, status: "succeeded" });
 
     return NextResponse.json({
       runId,

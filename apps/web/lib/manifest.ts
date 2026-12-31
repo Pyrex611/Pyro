@@ -1,4 +1,3 @@
-import { VALID_EMPLOYEE_RANGES } from "@/lib/providers/moltsets";
 import { NPPES_NICHE_PRESETS } from "@/lib/providers/nppes";
 
 export type FieldType = "text" | "number" | "select";

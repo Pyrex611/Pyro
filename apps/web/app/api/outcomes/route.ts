@@ -1,19 +1,34 @@
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { isNeonConfigured } from "@/lib/config";
 import { getDbPool } from "@/lib/db";
-import { normalizeOutcomeInput } from "@/lib/outcomes";
+import { apiError, handleRouteError, isUuid, readJsonBody, writeAudit } from "@/lib/api";
+import { OUTCOME_STAGES } from "@/lib/outcomes";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const OutcomeSchema = z.object({
+  leadId: z.string().uuid(),
+  stage: z.enum(OUTCOME_STAGES),
+  source: z.string().max(100).optional(),
+  notes: z.string().max(2000).optional().nullable(),
+  valueUsd: z.number().nonnegative().optional().nullable(),
+  occurredAt: z
+    .string()
+    .optional()
+    .nullable()
+    .refine((value) => !value || !Number.isNaN(new Date(value).getTime()), {
+      message: "occurredAt must be a valid ISO date",
+    }),
+});
 
 export async function GET(req: NextRequest) {
   try {
     if (!isNeonConfigured()) return NextResponse.json({ items: [] });
     const leadId = req.nextUrl.searchParams.get("leadId");
-    if (leadId && !UUID_RE.test(leadId)) {
-      return NextResponse.json({ error: "leadId must be a valid UUID" }, { status: 400 });
+    if (leadId && !isUuid(leadId)) {
+      return apiError(400, "leadId must be a valid UUID", "validation_error");
     }
     const pool = getDbPool();
     const params: string[] = [];
@@ -33,25 +48,28 @@ export async function GET(req: NextRequest) {
       params
     );
     return NextResponse.json({ items: rows });
-  } catch (err: any) {
-    return NextResponse.json({ error: err.message }, { status: 500 });
+  } catch (err) {
+    return handleRouteError(err, "api.outcomes.list_failed");
   }
 }
 
 export async function POST(req: NextRequest) {
   try {
     if (!isNeonConfigured()) {
-      return NextResponse.json({ error: "DATABASE_URL is not configured" }, { status: 500 });
+      return apiError(500, "DATABASE_URL is not configured", "config_error");
     }
-    const parsed = normalizeOutcomeInput(await req.json().catch(() => null));
-    if (!parsed.ok) {
-      return NextResponse.json({ error: parsed.error }, { status: 400 });
-    }
-    const { leadId, stage, source, notes, valueUsd, occurredAt } = parsed.value;
+    const parsed = await readJsonBody(req, OutcomeSchema);
+    if (!parsed.ok) return parsed.response;
+    const { leadId, stage } = parsed.data;
+    const source = (parsed.data.source ?? "manual").trim() || "manual";
+    const notes = parsed.data.notes ? String(parsed.data.notes).trim() : null;
+    const valueUsd = parsed.data.valueUsd ?? null;
+    const occurredAt = parsed.data.occurredAt ? new Date(parsed.data.occurredAt).toISOString() : null;
+
     const pool = getDbPool();
     const lead = await pool.query(`SELECT id FROM leads WHERE id = $1`, [leadId]);
     if (!lead.rows.length) {
-      return NextResponse.json({ error: "Lead not found" }, { status: 404 });
+      return apiError(404, "Lead not found", "not_found");
     }
     const inserted = await pool.query(
       `INSERT INTO lead_outcomes (lead_id, stage, source, notes, value_usd, occurred_at)
@@ -59,13 +77,9 @@ export async function POST(req: NextRequest) {
        RETURNING *`,
       [leadId, stage, source, notes, valueUsd, occurredAt]
     );
-    await pool.query(
-      `INSERT INTO audit_log (action, actor, details) VALUES ('outcome.recorded', 'operator', $1::jsonb)`,
-      [JSON.stringify({ leadId, stage, source, valueUsd })]
-    );
+    await writeAudit(pool, "outcome.recorded", "operator", { leadId, stage, source, valueUsd });
     return NextResponse.json({ ok: true, outcome: inserted.rows[0] }, { status: 201 });
-  } catch (err: any) {
-    console.error("[POST /api/outcomes error]:", err);
-    return NextResponse.json({ error: err?.message || "Failed to record outcome" }, { status: 500 });
+  } catch (err) {
+    return handleRouteError(err, "api.outcomes.record_failed");
   }
 }

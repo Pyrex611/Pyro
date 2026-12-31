@@ -252,3 +252,39 @@ describe("Treg live-shape regression coverage", () => {
     );
   });
 });
+
+describe("off-domain email protection", () => {
+  it("rejects a verified-looking email that belongs to another domain", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      jsonResponse({
+        output: { email: "hvesha@digitaldesignsdl.com" },
+        raw: {},
+        _treg: { verification: { verdict: "valid" }, domain_match: false },
+      })
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const { findTregWorkEmail } = await loadTreg();
+
+    const res = await findTregWorkEmail({ domain: "merionvillagedental.com", fullName: "Harvey Vesha" });
+    expect(res.candidates[0]!.email).toBeUndefined();
+    expect(res.candidates[0]!.decisionMaker?.email).toBeUndefined();
+    expect(res.candidates[0]!.decisionMaker?.confidence).not.toBe("HIGH");
+    expect(res.candidates[0]!.signals.some((s) => s.type === "off_domain_email_rejected")).toBe(true);
+    expect(res.metadata?.emailFound).toBe(false);
+  });
+
+  it("rejects an address whose domain differs even without a domain_match flag", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      jsonResponse({
+        output: { email: "someone@othercompany.com", verified: true },
+        raw: {},
+        _treg: { verification: { verdict: "valid" } },
+      })
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const { findTregWorkEmail } = await loadTreg();
+
+    const res = await findTregWorkEmail({ domain: "merionvillagedental.com", fullName: "Harvey Vesha" });
+    expect(res.candidates[0]!.email).toBeUndefined();
+  });
+});

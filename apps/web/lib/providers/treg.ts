@@ -650,22 +650,45 @@ export async function enrichTregPerson(input: {
 // ============================================================================
 // 5. Work email find — Pro route returns verified addresses only
 // ============================================================================
-function verifiedEmailVerdict(treg: Record<string, any>, output: Record<string, any>): {
+function emailDomainOf(email: string): string {
+  return email.split("@")[1]?.trim().toLowerCase().replace(/^www\./, "") || "";
+}
+
+function verifiedEmailVerdict(
+  treg: Record<string, any>,
+  output: Record<string, any>,
+  expectedDomain?: string
+): {
   email?: string;
   verdict?: string;
   domainMatch?: boolean | null;
+  offDomain?: boolean;
   confidence: "HIGH" | "MEDIUM" | "LOW";
 } {
   const email = pickString(output.email, output.work_email, output.business_email);
   const verdict = pickString(treg.verification?.verdict, output.verification_status);
   const domainMatch = typeof treg.domain_match === "boolean" ? treg.domain_match : null;
   const explicitlyInvalid = verdict === "invalid" || verdict === "dead" || output.verified === false;
+  const emailDomain = email ? emailDomainOf(email) : "";
+  const offDomain = Boolean(
+    email &&
+      expectedDomain &&
+      (domainMatch === false || (emailDomain && emailDomain !== expectedDomain.toLowerCase()))
+  );
   const valid =
-    verdict === "valid" ||
-    verdict === "deliverable" ||
-    (!verdict && !explicitlyInvalid && (output.verified === true || output.email_status === "valid"));
+    !offDomain &&
+    domainMatch !== false &&
+    (verdict === "valid" ||
+      verdict === "deliverable" ||
+      (!verdict && !explicitlyInvalid && (output.verified === true || output.email_status === "valid")));
   if (!email) return { verdict, domainMatch, confidence: "LOW" };
-  return { email: valid ? email : undefined, verdict, domainMatch, confidence: valid ? "HIGH" : "MEDIUM" };
+  return {
+    email: valid ? email : undefined,
+    verdict,
+    domainMatch,
+    offDomain,
+    confidence: valid ? "HIGH" : "MEDIUM",
+  };
 }
 
 export async function findTregWorkEmail(input: {
@@ -691,7 +714,7 @@ export async function findTregWorkEmail(input: {
   });
   const { output, treg } = unwrapRouted(result.data);
   const out = asRecord(output);
-  const emailInfo = verifiedEmailVerdict(treg, out);
+  const emailInfo = verifiedEmailVerdict(treg, out, domain);
 
   const firstName = pickString(out.first_name);
   const lastName = pickString(out.last_name);
@@ -722,6 +745,7 @@ export async function findTregWorkEmail(input: {
       ...(input.linkedinUrl ? [{ type: "linkedin_url", value: input.linkedinUrl }] : []),
       ...(emailInfo.verdict ? [{ type: "email_verdict", value: emailInfo.verdict }] : []),
       ...(emailInfo.domainMatch !== null ? [{ type: "email_domain_match", value: emailInfo.domainMatch }] : []),
+      ...(emailInfo.offDomain ? [{ type: "off_domain_email_rejected", value: pickString(out.email) }] : []),
       ...(emailInfo.email ? [{ type: "verified_email", value: emailInfo.email }] : []),
       ...(!emailInfo.email && pickString(out.email) ? [{ type: "unverified_email", value: pickString(out.email) }] : []),
     ],

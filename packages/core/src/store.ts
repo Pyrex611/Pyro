@@ -318,34 +318,48 @@ export class NeonStore {
               FROM jsonb_array_elements_text(lead_sources.fields_provided || EXCLUDED.fields_provided) AS value
             ), '[]'::jsonb)
         ),
-        -- Step D: Intra-Batch Deduplication for Personnel (company-scoped keys: one person can serve multiple practices)
+        -- Step D: Personnel resolution — keyed by company-scoped normalized name so a
+        -- later contact-resolution hit (email/phone) updates the existing roster entry
+        -- instead of inserting a duplicate person with an email-based key.
+        normalized_personnel AS (
+          SELECT
+            ul.id AS company_id,
+            ri."dmName" AS full_name,
+            COALESCE(ri."dmTitle", 'Decision Maker') AS title,
+            ri."dmEmail" AS direct_email,
+            ri."dmPhone" AS direct_phone,
+            ri."dmLinkedin" AS linkedin_url,
+            ri."dmSeniority" AS seniority,
+            ri."dmRiskScore" AS email_risk_score,
+            LOWER(REGEXP_REPLACE(ri."dmName", '[^a-z0-9]', '', 'g')) AS name_norm
+          FROM identity_resolved ri
+          JOIN upserted_leads ul ON ri."resolved_key" = ul.dedupe_key
+          WHERE ri."hasDm" = TRUE AND ri."dmName" IS NOT NULL AND length(trim(ri."dmName")) >= 3
+        ),
         distinct_personnel AS (
           SELECT * FROM (
-            SELECT 
-              ul.id as company_id, 
-              ri."dmName" as full_name, 
-              COALESCE(ri."dmTitle", 'Decision Maker') as title, 
-              ri."dmEmail" as direct_email, 
-              ri."dmPhone" as direct_phone, 
-              ri."dmLinkedin" as linkedin_url,
-              ri."dmSeniority" as seniority,
-              ri."dmRiskScore" as email_risk_score,
-              CASE 
-                WHEN ri."dmEmail" IS NOT NULL AND ri."dmEmail" != '' THEN 'em:' || ul.id || ':' || LOWER(ri."dmEmail") 
-                ELSE 'pn:' || ul.id || ':' || LOWER(REGEXP_REPLACE(ri."dmName", '[^a-z0-9]', '', 'g')) 
-              END as dedupe_key,
-              ROW_NUMBER() OVER (
-                PARTITION BY CASE 
-                  WHEN ri."dmEmail" IS NOT NULL AND ri."dmEmail" != '' THEN 'em:' || ul.id || ':' || LOWER(ri."dmEmail") 
-                  ELSE 'pn:' || ul.id || ':' || LOWER(REGEXP_REPLACE(ri."dmName", '[^a-z0-9]', '', 'g')) 
-                END
-                ORDER BY (ri."dmEmail" IS NOT NULL) DESC
-              ) as rn
-            FROM identity_resolved ri
-            JOIN upserted_leads ul ON ri."resolved_key" = ul.dedupe_key
-            WHERE ri."hasDm" = TRUE AND ri."dmName" IS NOT NULL AND length(trim(ri."dmName")) >= 3
+            SELECT np.*, ROW_NUMBER() OVER (
+              PARTITION BY np.company_id, np.name_norm
+              ORDER BY (np.direct_email IS NOT NULL) DESC
+            ) AS rn
+            FROM normalized_personnel np
           ) sub
           WHERE rn = 1
+        ),
+        updated_personnel AS (
+          UPDATE personnel p
+          SET direct_email = COALESCE(p.direct_email, x.direct_email),
+              direct_phone = COALESCE(p.direct_phone, x.direct_phone),
+              linkedin_url = COALESCE(p.linkedin_url, x.linkedin_url),
+              seniority = COALESCE(p.seniority, x.seniority),
+              email_risk_score = COALESCE(p.email_risk_score, x.email_risk_score),
+              run_id = COALESCE($2, p.run_id),
+              updated_at = NOW()
+          FROM distinct_personnel x
+          WHERE p.company_id = x.company_id
+            AND LOWER(REGEXP_REPLACE(p.full_name, '[^a-z0-9]', '', 'g')) = x.name_norm
+          RETURNING p.company_id,
+                    LOWER(REGEXP_REPLACE(p.full_name, '[^a-z0-9]', '', 'g')) AS name_norm
         )
         INSERT INTO personnel (
           company_id, full_name, title, direct_email, direct_phone, linkedin_url, seniority,
@@ -353,8 +367,12 @@ export class NeonStore {
         )
         SELECT
           company_id, full_name, title, direct_email, direct_phone, linkedin_url, seniority,
-          email_risk_score, dedupe_key, TRUE, $2
-        FROM distinct_personnel
+          email_risk_score, 'pn:' || company_id || ':' || name_norm, TRUE, $2
+        FROM distinct_personnel dp
+        WHERE NOT EXISTS (
+          SELECT 1 FROM updated_personnel up
+          WHERE up.company_id = dp.company_id AND up.name_norm = dp.name_norm
+        )
         ON CONFLICT (dedupe_key) DO UPDATE SET
           direct_email = COALESCE(personnel.direct_email, EXCLUDED.direct_email),
           direct_phone = COALESCE(personnel.direct_phone, EXCLUDED.direct_phone),

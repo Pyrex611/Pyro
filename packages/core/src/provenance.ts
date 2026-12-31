@@ -5,7 +5,10 @@ export type ConfidenceTier = "HIGH" | "MEDIUM" | "LOW";
 export function sourceConfidenceTier(sourceId: string): ConfidenceTier {
   const id = sourceId.toLowerCase();
   if (id.startsWith("nppes")) return "HIGH";
-  if (id.startsWith("moltsets") || id.startsWith("apify") || id.startsWith("gmaps")) return "MEDIUM";
+  if (id.startsWith("treg:people") || id.startsWith("treg:email") || id.startsWith("treg:phone") || id.startsWith("treg:decision")) {
+    return "HIGH";
+  }
+  if (id.startsWith("treg") || id.startsWith("moltsets") || id.startsWith("apify") || id.startsWith("gmaps")) return "MEDIUM";
   return "LOW";
 }
 

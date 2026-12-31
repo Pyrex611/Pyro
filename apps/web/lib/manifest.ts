@@ -346,7 +346,131 @@ export const moltsetsManifest: ProviderManifest = {
   ],
 };
 
-// 4. SELF-HOSTED GMAPS BASE SHELL (Preserved for Future Activation)
+// 4b. TREG.TO TOOL GATEWAY (pay-per-call routed provider + catalog tools)
+export const tregManifest: ProviderManifest = {
+  id: "treg",
+  name: "Treg.to Tool Gateway",
+  badge: "Pay-per-call catalog",
+  description:
+    "One token across verified lead-discovery and contact providers: Google Maps places, company and people search, profile enrichment, verified work emails, phones, and decision-maker emails.",
+  missingConfigNotice: "TREG_TOKEN is missing. Add it to your environment variables to enable Treg tools.",
+  tools: [
+    {
+      id: "maps-places",
+      name: "Google Maps Clinic Discovery (treg.google.serp.maps)",
+      description:
+        "Find local clinics by keyword and location. Routed across providers and returns places with website, phone, address, rating, and reviews.",
+      fields: [
+        {
+          name: "query",
+          label: "Search Query",
+          type: "text",
+          placeholder: "med spa in Columbus, OH",
+          default: "med spa in Columbus, OH",
+          required: true,
+        },
+        {
+          name: "country",
+          label: "Country Code",
+          type: "select",
+          default: "us",
+          options: [
+            { label: "United States (us)", value: "us" },
+            { label: "Canada (ca)", value: "ca" },
+            { label: "United Kingdom (gb)", value: "gb" },
+          ],
+        },
+      ],
+    },
+    {
+      id: "companies-search",
+      name: "Company Sourcing (treg.companies.search)",
+      description:
+        "Source clinics and practices by industry, keywords, location, or a free-text description. Routed across 26 providers.",
+      fields: [
+        { name: "query", label: "Description / Free-text Query", type: "text", placeholder: "med spas in Ohio", default: "med spas in Ohio" },
+        { name: "industry", label: "Industry", type: "text", placeholder: "Health, Wellness and Fitness", default: "" },
+        { name: "keywords", label: "Keywords", type: "text", placeholder: "med spa, aesthetics", default: "" },
+        { name: "city", label: "City", type: "text", placeholder: "Columbus", default: "" },
+        { name: "state", label: "State", type: "text", placeholder: "Ohio", default: "" },
+        { name: "country", label: "Country", type: "text", placeholder: "US", default: "US" },
+        { name: "limit", label: "Max Companies", type: "number", default: 10 },
+      ],
+    },
+    {
+      id: "people-search",
+      name: "Decision-Maker Search (treg.people.search)",
+      description:
+        "Find owners, directors, and executives at a clinic domain or by title and location. Returns names, titles, LinkedIn profiles, and emails when surfaced.",
+      fields: [
+        { name: "domain", label: "Company Domain (Optional)", type: "text", placeholder: "glowaesthetics.com", default: "" },
+        { name: "title", label: "Job Title(s)", type: "text", placeholder: "Owner, Medical Director", default: "Owner, Medical Director" },
+        { name: "location", label: "Location (Optional)", type: "text", placeholder: "Columbus, Ohio", default: "" },
+        { name: "query", label: "Free-text Description (Optional)", type: "text", placeholder: "clinic owners in Ohio", default: "" },
+        { name: "limit", label: "Max People", type: "number", default: 10 },
+      ],
+    },
+    {
+      id: "people-enrich",
+      name: "Profile Enrichment (treg.people.enrich)",
+      description:
+        "Enrich a person from LinkedIn URL, email, or name + domain into a full profile: title, company, location, LinkedIn, and contacts.",
+      fields: [
+        { name: "linkedinUrl", label: "LinkedIn URL (Optional)", type: "text", placeholder: "https://www.linkedin.com/in/username", default: "" },
+        { name: "domain", label: "Company Domain", type: "text", placeholder: "glowaesthetics.com", default: "" },
+        { name: "fullName", label: "Full Name", type: "text", placeholder: "Dr. Sarah Vance", default: "" },
+        { name: "email", label: "Email (Optional)", type: "text", placeholder: "sarah@glowaesthetics.com", default: "" },
+      ],
+    },
+    {
+      id: "email-find",
+      name: "Verified Work Email (treg.people.email.find)",
+      description:
+        "Find a person's work email and verify it. Pro route returns only valid addresses; domain-match is enforced in strict mode.",
+      fields: [
+        { name: "domain", label: "Company Domain", type: "text", placeholder: "glowaesthetics.com", default: "" },
+        { name: "fullName", label: "Full Name", type: "text", placeholder: "Dr. Sarah Vance", default: "" },
+        { name: "linkedinUrl", label: "LinkedIn URL (Optional)", type: "text", placeholder: "https://www.linkedin.com/in/username", default: "" },
+      ],
+    },
+    {
+      id: "phone-find",
+      name: "Phone Number Finder (treg.people.phone.find)",
+      description:
+        "Resolve a direct or mobile phone number from a LinkedIn URL, email, or name + domain. Pro route checks the number against the person's name.",
+      fields: [
+        { name: "domain", label: "Company Domain", type: "text", placeholder: "glowaesthetics.com", default: "" },
+        { name: "fullName", label: "Full Name", type: "text", placeholder: "Dr. Sarah Vance", default: "" },
+        { name: "linkedinUrl", label: "LinkedIn URL (Optional)", type: "text", placeholder: "https://www.linkedin.com/in/username", default: "" },
+        { name: "email", label: "Email (Optional)", type: "text", placeholder: "sarah@glowaesthetics.com", default: "" },
+      ],
+    },
+    {
+      id: "decision-maker-email",
+      name: "Decision-Maker Verified Email (Anymail Finder)",
+      description:
+        "Find a verified decision-maker email by role category at a clinic domain or company name. Only charged when a valid address is found.",
+      fields: [
+        { name: "domain", label: "Company Domain", type: "text", placeholder: "glowaesthetics.com", default: "" },
+        { name: "companyName", label: "Company Name (if no domain)", type: "text", placeholder: "Glow Aesthetics", default: "" },
+        {
+          name: "categories",
+          label: "Decision-Maker Categories (ordered)",
+          type: "select",
+          default: "ceo,operations,finance",
+          options: [
+            { label: "CEO / Owner / Founder first", value: "ceo,operations,finance" },
+            { label: "Operations / Administration first", value: "operations,ceo,finance" },
+            { label: "Finance first", value: "finance,operations,ceo" },
+            { label: "Sales / Marketing first", value: "sales,marketing,ceo" },
+          ],
+        },
+      ],
+    },
+  ],
+};
+
+// 5. SELF-HOSTED GMAPS BASE SHELL (Preserved for Future Activation)
 export const gmapsManifest: ProviderManifest = {
   id: "gmaps",
   name: "Google Maps Scraper (Self-Hosted)",
@@ -387,6 +511,7 @@ const manifestsMap: Record<string, ProviderManifest> = {
   [nppesManifest.id]: nppesManifest,
   [apifyManifest.id]: apifyManifest,
   [moltsetsManifest.id]: moltsetsManifest,
+  [tregManifest.id]: tregManifest,
   [gmapsManifest.id]: gmapsManifest,
   [mockManifest.id]: mockManifest,
 };

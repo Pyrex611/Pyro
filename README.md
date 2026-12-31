@@ -1,7 +1,7 @@
 # Pyro — PyrexxAI Lead Engine
 
 Platform-first healthcare lead acquisition for Midas and PyrexxAI. Pyro discovers clinics
-(NPPES, Apify, MoltSets), normalizes and deduplicates them into canonical leads, resolves
+(NPPES, Apify, MoltSets, Treg.to), normalizes and deduplicates them into canonical leads, resolves
 decision-makers with field-level provenance, scores commercial fit, and exports auditable
 lead batches for outreach.
 
@@ -31,7 +31,7 @@ npm run seed         # optional local seed
 | `apps/web` | Next.js 14 dashboard and API routes (App Router) |
 | `apps/web/app` | Screens: Overview, Sources, Workflows, Runs, Leads, Suppression, Settings |
 | `apps/web/components` | Design system: app shell, icons, modals, badges, notices, tables |
-| `apps/web/lib/providers` | NPPES, Apify, and MoltSets clients with guard rails |
+| `apps/web/lib/providers` | NPPES, Apify, MoltSets, and Treg.to clients with guard rails |
 | `apps/web/lib/workflows` | Workflow definitions and durable resumable runtime |
 | `apps/web/lib` | Budget ledger, exports, outcomes, field mappings, tool catalog |
 | `packages/core` | Domain types, dedupe, scoring, `NeonStore` ingestion, provenance, field discovery |
@@ -50,7 +50,7 @@ Workflow runtime (durable step state + PostgreSQL advisory locks, or direct run 
         │
         ▼
 Provider adapters (typed tool catalog — unknown provider/tool fails closed)
-  NPPES (federal registry) │ Apify actors │ MoltSets (contacts) │ legacy GMaps
+  NPPES (federal registry) │ Apify actors │ MoltSets (contacts) │ Treg.to (routed discovery + verified contacts) │ legacy GMaps
         │
         ▼
 raw_records (immutable) ──► NeonStore.ingestBatch (single CTE transaction)
@@ -75,6 +75,10 @@ lead_outcomes (contacted → replied → meetings → won/lost) for feedback rep
 - **Apify** — web discovery and research. Actor runs pass `maxItems` (and optional
   `maxTotalChargeUsd` via `APIFY_MAX_CHARGE_USD_PER_RUN`), use header auth, retryable reads,
   deterministic source refs, and dataset pagination.
+- **Treg.to** — pay-per-call tool gateway. Routed tools surface Google Maps places,
+  company/people search, profile enrichment, verified work emails, phones, and
+  Anymail Finder decision-maker emails through one `TREG_TOKEN`; per-call cost is capped by
+  `TREG_ROUTE_MAX_COST_USD` and every call records `treg.calls` in the budget ledger.
 - **MoltSets** — contact resolution. Honors `Retry-After` / rate limits with bounded retries,
   terminal errors fail fast, requests are limited by `MOLTSETS_MAX_CONCURRENCY` (default 3).
 - **Legacy GMaps** — optional fallback shell; only active when `GMAPS_SERVICE_URL` is set.
@@ -113,11 +117,13 @@ settings in production. Never commit secrets.
 | `DATABASE_URL` | Yes | Neon PostgreSQL connection string |
 | `APIFY_TOKEN` | For Apify | Apify API token (sent as Bearer header) |
 | `MOLTSETS_API_KEY` | For MoltSets | MoltSets API key |
+| `TREG_TOKEN` | For Treg | Treg API token (`X-Treg-Token`) |
 | `PYRO_WEBHOOK_SECRET` | For webhooks | Authenticates Apify webhook callbacks |
 | `PYRO_PUBLIC_URL` | For webhooks | Public HTTPS base URL used to register Apify webhooks |
 | `BUDGET_CAPS` | No | JSON caps per unit; unset = unlimited with spend tracking |
 | `APIFY_MAX_CHARGE_USD_PER_RUN` | No | Extra per-run USD ceiling passed to Apify |
 | `MOLTSETS_MAX_CONCURRENCY` | No | Max in-flight MoltSets requests (default 3) |
+| `TREG_ROUTE_MAX_COST_USD` | No | Per-call Treg ceiling (default 0.05 USD) |
 | `MIDAS_EXPORT_URL` / `MIDAS_EXPORT_TOKEN` | For Midas export | Real lead dispatch endpoint + bearer token |
 | `CRM_EXPORT_URL` / `CRM_EXPORT_TOKEN` | For CRM export | Generic CRM dispatch endpoint + token |
 | `GMAPS_SERVICE_URL` / `GMAPS_SERVICE_TOKEN` | No | Optional legacy self-hosted scraper |

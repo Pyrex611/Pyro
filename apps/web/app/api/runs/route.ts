@@ -5,7 +5,7 @@ import { config, isNeonConfigured } from "@/lib/config";
 import { NeonStore, type LeadCandidate, type RawRecord } from "@pyro/core";
 import { searchNppesRegistry } from "@/lib/providers/nppes";
 import { startApifyToolRun } from "@/lib/providers/apify";
-import { executeMoltsetsTool, loadExcludedDomains } from "@/lib/provider-dispatch";
+import { executeMoltsetsTool, executeTregTool, loadExcludedDomains } from "@/lib/provider-dispatch";
 import { chargeBudget, BudgetExceededError } from "@/lib/budget";
 import { getToolSpec } from "@/lib/tool-catalog";
 
@@ -192,7 +192,44 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // 4. SELF-HOSTED GMAPS BASE SHELL (awaits deployment)
+    // 4. TREG.TO TOOL GATEWAY (routed pay-per-call discovery & contacts)
+    if (providerId === "treg") {
+      const insertRes = await pool.query(
+        `INSERT INTO runs (source_id, input, status, started_at)
+         VALUES ($1, $2, 'running', NOW()) RETURNING id`,
+        [`treg:${toolId}`, JSON.stringify({ ...input, toolId })]
+      );
+      const runId: string = insertRes.rows[0].id;
+
+      try {
+        await chargeBudget(pool, toolSpec.estimateUnits(input), { providerId, toolId, runId });
+        const { rawRecords, candidates, metadata } = await executeTregTool(toolId, input);
+        const batch = rawRecords.map((raw, i) => ({ raw, candidate: candidates[i]! }));
+        const dedupedCount = rawRecords.length ? await store.ingestBatch(runId, `treg:${toolId}`, batch) : 0;
+        const spend = metadata?.costUsd != null ? { tregUsd: Number(metadata.costUsd) } : {};
+
+        await pool.query(
+          `UPDATE runs
+           SET records_raw = $1, records_deduped = $2, result_meta = $3::jsonb, spend = $4::jsonb,
+               status = 'succeeded', finished_at = NOW(), heartbeat_at = NOW()
+           WHERE id = $5`,
+          [rawRecords.length, dedupedCount, JSON.stringify(metadata || {}), JSON.stringify(spend), runId]
+        );
+
+        return NextResponse.json({
+          runId,
+          status: "succeeded",
+          recordsFound: rawRecords.length,
+          recordsDeduped: dedupedCount,
+          meta: metadata,
+        });
+      } catch (err) {
+        await markRunFailed(pool, runId, err);
+        throw err;
+      }
+    }
+
+    // 5. SELF-HOSTED GMAPS BASE SHELL (awaits deployment)
     if (providerId === "gmaps") {
       return NextResponse.json(
         { error: "Self-hosted GMaps scraper is currently offline. Please deploy and configure GMAPS_SERVICE_URL to activate." },

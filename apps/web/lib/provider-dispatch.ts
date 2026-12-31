@@ -17,6 +17,87 @@ import {
   moltsetsSearchBusinessProfileByName,
   moltsetsEmailToLinkedin,
 } from "./providers/moltsets";
+import {
+  searchTregMapsPlaces,
+  searchTregCompanies,
+  searchTregPeople,
+  enrichTregPerson,
+  findTregWorkEmail,
+  findTregPhone,
+  findTregDecisionMakerEmail,
+} from "./providers/treg";
+
+export async function executeTregTool(toolId: string, input: Record<string, any>) {
+  if (toolId === "maps-places") {
+    return searchTregMapsPlaces({
+      query: String(input.query || input.q || "med spa"),
+      country: input.country ? String(input.country) : undefined,
+    });
+  }
+  if (toolId === "companies-search") {
+    return searchTregCompanies({
+      query: input.query ? String(input.query) : undefined,
+      industry: input.industry ? String(input.industry) : undefined,
+      keywords: input.keywords ? String(input.keywords) : undefined,
+      city: input.city ? String(input.city) : undefined,
+      state: input.state ? String(input.state) : undefined,
+      country: input.country ? String(input.country) : undefined,
+      limit: Number(input.limit || 10),
+    });
+  }
+  if (toolId === "people-search") {
+    return searchTregPeople({
+      domain: input.domain ? String(input.domain) : undefined,
+      title: input.title ? String(input.title) : undefined,
+      location: input.location ? String(input.location) : undefined,
+      query: input.query ? String(input.query) : undefined,
+      country: input.country ? String(input.country) : undefined,
+      limit: Number(input.limit || 10),
+    });
+  }
+  if (toolId === "people-enrich") {
+    return enrichTregPerson({
+      linkedinUrl: input.linkedinUrl ? String(input.linkedinUrl) : input.linkedin_url ? String(input.linkedin_url) : undefined,
+      domain: input.domain ? String(input.domain) : undefined,
+      fullName: input.fullName ? String(input.fullName) : input.full_name ? String(input.full_name) : undefined,
+      email: input.email ? String(input.email) : undefined,
+    });
+  }
+  if (toolId === "email-find") {
+    return findTregWorkEmail({
+      domain: input.domain ? String(input.domain) : undefined,
+      fullName: input.fullName ? String(input.fullName) : input.full_name ? String(input.full_name) : undefined,
+      linkedinUrl: input.linkedinUrl ? String(input.linkedinUrl) : input.linkedin_url ? String(input.linkedin_url) : undefined,
+    });
+  }
+  if (toolId === "phone-find") {
+    return findTregPhone({
+      domain: input.domain ? String(input.domain) : undefined,
+      fullName: input.fullName ? String(input.fullName) : input.full_name ? String(input.full_name) : undefined,
+      linkedinUrl: input.linkedinUrl ? String(input.linkedinUrl) : input.linkedin_url ? String(input.linkedin_url) : undefined,
+      email: input.email ? String(input.email) : undefined,
+    });
+  }
+  if (toolId === "decision-maker-email") {
+    return findTregDecisionMakerEmail({
+      domain: input.domain ? String(input.domain) : undefined,
+      companyName: input.companyName
+        ? String(input.companyName)
+        : input.company_name
+          ? String(input.company_name)
+          : undefined,
+      categories: Array.isArray(input.categories)
+        ? input.categories.map(String)
+        : input.categories
+          ? String(input.categories)
+              .split(/[\n,]/)
+              .map((c) => c.trim())
+              .filter(Boolean)
+          : undefined,
+    });
+  }
+  throw new Error(`No Treg dispatcher registered for tool: ${toolId}`);
+}
 
 export async function loadExcludedDomains(pool: Pick<Pool, "query">): Promise<string[]> {
   try {

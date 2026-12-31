@@ -96,6 +96,42 @@ const TOOL_SPECS: ToolSpec[] = [
   })),
 
   {
+    providerId: "treg",
+    toolId: "maps-places",
+    estimateUnits: () => ({ "treg.calls": 1 }),
+  },
+  {
+    providerId: "treg",
+    toolId: "companies-search",
+    estimateUnits: () => ({ "treg.calls": 1 }),
+  },
+  {
+    providerId: "treg",
+    toolId: "people-search",
+    estimateUnits: () => ({ "treg.calls": 1 }),
+  },
+  {
+    providerId: "treg",
+    toolId: "people-enrich",
+    estimateUnits: () => ({ "treg.calls": 1 }),
+  },
+  {
+    providerId: "treg",
+    toolId: "email-find",
+    estimateUnits: () => ({ "treg.calls": 1 }),
+  },
+  {
+    providerId: "treg",
+    toolId: "phone-find",
+    estimateUnits: () => ({ "treg.calls": 1 }),
+  },
+  {
+    providerId: "treg",
+    toolId: "decision-maker-email",
+    estimateUnits: () => ({ "treg.calls": 1 }),
+  },
+
+  {
     providerId: "gmaps",
     toolId: "legacy-scrape",
     estimateUnits: () => ({ "gmaps.runs": 1 }),

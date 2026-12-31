@@ -1,7 +1,7 @@
 export const dynamic = "force-dynamic";
 
 import Link from "next/link";
-import { isApifyConfigured, isGmapsConfigured, isMoltsetsConfigured } from "@/lib/config";
+import { isApifyConfigured, isGmapsConfigured, isMoltsetsConfigured, isTregConfigured } from "@/lib/config";
 import { Icon } from "@/components/icons";
 import { PageHeader } from "@/components/ui";
 
@@ -46,6 +46,16 @@ export default function SourcesPage() {
       tools: ["People & Company Search", "Batch Domains", "Email & LinkedIn Lookups", "Mobile Phone"],
       icon: "target",
       configured: isMoltsetsConfigured(),
+    },
+    {
+      id: "treg",
+      name: "Treg.to Tool Gateway",
+      badge: "Pay-per-call catalog",
+      description:
+        "One token for clinic discovery, company and people search, profile enrichment, verified work emails, phones, and decision-maker emails.",
+      tools: ["Maps Places", "Company Search", "People Search", "Enrichment", "Verified Email", "Phone", "DM Email"],
+      icon: "sparkles",
+      configured: isTregConfigured(),
     },
     {
       id: "gmaps",

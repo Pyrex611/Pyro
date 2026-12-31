@@ -21,6 +21,7 @@ interface AppShellProps {
   dbConfigured: boolean;
   apifyConfigured: boolean;
   moltsetsConfigured: boolean;
+  tregConfigured: boolean;
 }
 
 function isActive(pathname: string | null, href: string): boolean {
@@ -79,15 +80,18 @@ function ProviderStatus({
   dbConfigured,
   apifyConfigured,
   moltsetsConfigured,
+  tregConfigured,
 }: {
   dbConfigured: boolean;
   apifyConfigured: boolean;
   moltsetsConfigured: boolean;
+  tregConfigured: boolean;
 }) {
   const rows = [
     { label: "Neon Postgres", ok: dbConfigured },
     { label: "Apify", ok: apifyConfigured },
     { label: "MoltSets", ok: moltsetsConfigured },
+    { label: "Treg.to", ok: tregConfigured },
   ];
   return (
     <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-3">
@@ -109,7 +113,7 @@ function ProviderStatus({
   );
 }
 
-export function AppShell({ children, dbConfigured, apifyConfigured, moltsetsConfigured }: AppShellProps) {
+export function AppShell({ children, dbConfigured, apifyConfigured, moltsetsConfigured, tregConfigured }: AppShellProps) {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
 
@@ -139,6 +143,7 @@ export function AppShell({ children, dbConfigured, apifyConfigured, moltsetsConf
           dbConfigured={dbConfigured}
           apifyConfigured={apifyConfigured}
           moltsetsConfigured={moltsetsConfigured}
+          tregConfigured={tregConfigured}
         />
       </aside>
 
@@ -190,6 +195,7 @@ export function AppShell({ children, dbConfigured, apifyConfigured, moltsetsConf
               dbConfigured={dbConfigured}
               apifyConfigured={apifyConfigured}
               moltsetsConfigured={moltsetsConfigured}
+              tregConfigured={tregConfigured}
             />
           </aside>
         </div>

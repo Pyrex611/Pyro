@@ -1,7 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import { AppShell } from "@/components/app-shell";
-import { isNeonConfigured, isApifyConfigured, isMoltsetsConfigured } from "@/lib/config";
+import { isNeonConfigured, isApifyConfigured, isMoltsetsConfigured, isTregConfigured } from "@/lib/config";
 
 export const metadata: Metadata = {
   title: "Pyro — PyrexxAI Lead Engine",
@@ -22,6 +22,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           dbConfigured={isNeonConfigured()}
           apifyConfigured={isApifyConfigured()}
           moltsetsConfigured={isMoltsetsConfigured()}
+          tregConfigured={isTregConfigured()}
         >
           {children}
         </AppShell>

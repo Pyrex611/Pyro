@@ -7,7 +7,7 @@ shell unless noted.
 
 - Node.js 20+ and npm
 - A PostgreSQL database (Neon serverless Postgres is the supported target)
-- Optional provider keys: Apify (`APIFY_TOKEN`), MoltSets (`MOLTSETS_API_KEY`)
+- Optional provider keys: Apify (`APIFY_TOKEN`), MoltSets (`MOLTSETS_API_KEY`), Treg (`TREG_TOKEN`)
 - Optional export endpoints: Midas or CRM webhook/API URLs
 
 ## 2. Install
@@ -35,6 +35,7 @@ Provider and integration variables (all optional depending on which features you
 ```env
 APIFY_TOKEN=
 MOLTSETS_API_KEY=
+TREG_TOKEN=
 PYRO_WEBHOOK_SECRET=
 PYRO_PUBLIC_URL=
 BUDGET_CAPS={}

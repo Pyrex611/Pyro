@@ -182,3 +182,73 @@ describe("Treg provider routing", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });
+
+describe("Treg live-shape regression coverage", () => {
+  it("ignores Google Maps permalinks returned in the website field", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      jsonResponse({
+        output: {
+          places: [
+            {
+              name: "Skinfinity Spa",
+              website: "https://www.google.com/maps/place/?q=place_id:abc",
+              url: "https://www.google.com/maps/place/?q=place_id:abc",
+              phone: "+1 380-246-3284",
+            },
+          ],
+        },
+        raw: {},
+        _treg: {},
+      })
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const { searchTregMapsPlaces } = await loadTreg();
+
+    const res = await searchTregMapsPlaces({ query: "med spa in Columbus, OH" });
+    expect(res.candidates[0]!.website).toBeUndefined();
+    expect(res.candidates[0]!.signals.some((s) => s.type === "no_website")).toBe(true);
+  });
+
+  it("unwraps nested company_data rows from LeadOcean", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      jsonResponse({
+        output: {
+          companies: [
+            {
+              company_data: {
+                company_name: "Mobo Med Spa",
+                company_domain: "mobomedspa.com",
+                company_web_address: { url: "https://mobomedspa.com" },
+                company_primary_address: { city: "Columbus", state: "Ohio", postal_code: "43215" },
+                company_industries: [{ name3: "Medical Practices" }],
+                company_employees: { number_of_employees: 5 },
+                company_social_links: { linkedin: { url: "https://www.linkedin.com/company/mobomedspa" } },
+              },
+            },
+          ],
+        },
+        raw: {},
+        _treg: { served_by: "leadocean.companies.search" },
+      })
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const { searchTregCompanies } = await loadTreg();
+
+    const res = await searchTregCompanies({ query: "med spa", city: "Columbus", state: "Ohio", limit: 1 });
+    expect(res.candidates[0]).toMatchObject({
+      name: "Mobo Med Spa",
+      website: "https://mobomedspa.com",
+      city: "Columbus",
+      state: "Ohio",
+      zip: "43215",
+      niche: "Medical Practices",
+    });
+    expect(res.candidates[0]!.signals).toEqual(
+      expect.arrayContaining([
+        { type: "company_domain", value: "mobomedspa.com" },
+        { type: "company_linkedin", value: "https://www.linkedin.com/company/mobomedspa" },
+        { type: "company_size", value: 5 },
+      ])
+    );
+  });
+});

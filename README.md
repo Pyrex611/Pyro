@@ -209,8 +209,8 @@ an idempotent migration replay against a throwaway PostgreSQL 16 service.
 
 ## Conventions
 
-- Migrations are idempotent and run in filename order (`npm run migrate`); never edit an
-  applied migration — add a new numbered file.
+- Migrations are idempotent and run in filename order (`npm run migrate`, and automatically on
+  production Vercel builds); never edit an applied migration — add a new numbered file.
 - Unknown provider/tool combinations fail closed via `apps/web/lib/tool-catalog.ts`.
 - CSV header (`apps/web/lib/csv.ts`) is a contract; new fields belong in JSON/JSONL/Postgres.
 - Every non-trivial change leaves a test (`npm test`) and keeps `npm run typecheck` and
@@ -227,8 +227,10 @@ front of the dashboard and API routes.
 1. Set all required environment variables in Vercel, including `TREG_TOKEN`,
    `TREG_ROUTE_MAX_COST_USD`, and `CRON_SECRET`. Environment changes only apply to new
    deployments — push a commit or click Redeploy after editing variables.
-2. Run `npm run migrate` against the production database (migration `0005` adds
-   `background_jobs` and `workflow_schedules`; it is idempotent and safe to re-run).
+2. Migrations: production Vercel builds run `scripts/vercel-build.mjs`, which applies
+   `scripts/migrate.mjs` when `VERCEL_ENV=production` and `DATABASE_URL` is available, then
+   builds `apps/web`. Migration `0005` adds `background_jobs` and `workflow_schedules`.
+   You can still run `npm run migrate` manually against any database; it is idempotent.
 3. Set `PYRO_PUBLIC_URL` + `PYRO_WEBHOOK_SECRET` for durable Apify workflow callbacks.
 4. Set export endpoints/tokens to enable real dispatch.
 5. Confirm the cron job `/api/cron/tick` is registered in Vercel (from `apps/web/vercel.json`,

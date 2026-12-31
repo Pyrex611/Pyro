@@ -219,12 +219,31 @@ function unwrapRouted(body: any): { output: any; treg: Record<string, any>; raw:
   return { output: body, treg: {}, raw: body };
 }
 
+function isDirectoryUrl(url: string): boolean {
+  try {
+    const host = new URL(url).hostname.toLowerCase().replace(/^www\./, "");
+    return (
+      host === "google.com" ||
+      host.endsWith(".google.com") ||
+      host === "maps.google.com" ||
+      host === "facebook.com" ||
+      host === "instagram.com" ||
+      host === "yelp.com" ||
+      host === "linktr.ee"
+    );
+  } catch {
+    return false;
+  }
+}
+
 function websiteFrom(...values: unknown[]): string | undefined {
   for (const value of values) {
     if (typeof value !== "string" || !value.trim()) continue;
     const raw = value.trim();
-    if (/^https?:\/\//i.test(raw)) return raw;
-    if (raw.includes(".") && !raw.includes(" ")) return `https://${raw}`;
+    const candidate = /^https?:\/\//i.test(raw) ? raw : raw.includes(".") && !raw.includes(" ") ? `https://${raw}` : undefined;
+    if (!candidate) continue;
+    if (isDirectoryUrl(candidate)) continue;
+    return candidate;
   }
   return undefined;
 }
@@ -333,34 +352,75 @@ export async function searchTregMapsPlaces(input: {
 // 2. Company sourcing — routed company search
 // ============================================================================
 export function mapTregCompany(c: any, query: string, endpointId: string, servedBy?: string | null) {
-  const company = asRecord(c);
-  const name = pickString(company.name, company.company_name, company.legal_name, company.domain) || "Unnamed Clinic";
-  const website = websiteFrom(company.website, company.website_url, company.url, company.domain, company.homepage);
-  const domain = normalizeDomain(website) || pickString(company.domain);
-  const industry = pickString(company.industry, company.industry_name, company.category);
-  const linkedinUrl = websiteFrom(company.linkedin_url, company.linkedin, company.company_linkedin_url);
+  const row = asRecord(c);
+  // Some providers (e.g. LeadOcean) nest the firmographics under company_data.
+  const nested = asRecord(row.company_data);
+  const company = Object.keys(nested).length ? { ...row, ...nested } : row;
+  const webAddress = asRecord(company.company_web_address);
+  const primaryAddress = asRecord(company.company_primary_address);
+  const socialLinks = asRecord(company.company_social_links);
+  const linkedinObj = asRecord(socialLinks.linkedin);
+  const industries = firstArray(company.company_industries, company.industries);
+  const firstIndustry = asRecord(industries[0]);
+  const employees = asRecord(company.company_employees);
+
+  const name =
+    pickString(company.name, company.company_name, company.legal_name, company.company_domain, company.domain) ||
+    "Unnamed Clinic";
+  const website = websiteFrom(
+    company.website,
+    company.website_url,
+    company.url,
+    webAddress.url,
+    company.domain,
+    company.company_domain,
+    company.homepage
+  );
+  const domain =
+    normalizeDomain(website) || pickString(company.domain, company.company_domain);
+  const industry = pickString(
+    company.industry,
+    company.industry_name,
+    company.category,
+    firstIndustry.name3,
+    firstIndustry.name2,
+    firstIndustry.name
+  );
+  const linkedinUrl = websiteFrom(
+    company.linkedin_url,
+    company.linkedin,
+    company.company_linkedin_url,
+    linkedinObj.url
+  );
+  const employeeCount = pickNumber(
+    company.employee_count,
+    company.size,
+    company.employees,
+    employees.number_of_employees
+  );
 
   const raw: RawRecord = {
     sourceId: "treg:companies-search",
     sourceRef: stableRef("treg_company", `${name}|${domain || ""}|${linkedinUrl || ""}`),
-    payload: company,
+    payload: row,
   };
 
   const candidate: LeadCandidate = {
     name,
     niche: industry || query || "Healthcare",
     website: website || (domain ? `https://${domain}` : undefined),
-    city: pickString(company.city, company.locality),
-    state: pickString(company.state, company.region),
-    zip: pickString(company.postal_code, company.zip),
+    city: pickString(company.city, company.locality, primaryAddress.city, primaryAddress.locality),
+    state: pickString(company.state, company.region, primaryAddress.state, primaryAddress.region),
+    zip: pickString(company.postal_code, company.zip, primaryAddress.postal_code, primaryAddress.zip),
     signals: [
       { type: "treg_source", value: endpointId },
       ...(servedBy ? [{ type: "treg_served_by", value: servedBy }] : []),
       ...(domain ? [{ type: "company_domain", value: domain }] : []),
       ...(industry ? [{ type: "industry", value: industry }] : []),
       ...(linkedinUrl ? [{ type: "company_linkedin", value: linkedinUrl }] : []),
-      ...(company.employee_count ?? company.size ?? company.employees
-        ? [{ type: "company_size", value: company.employee_count ?? company.size ?? company.employees }]
+      ...(employeeCount !== undefined ? [{ type: "company_size", value: employeeCount }] : []),
+      ...(company.company_description
+        ? [{ type: "company_description", value: String(company.company_description).slice(0, 500) }]
         : []),
     ],
   };

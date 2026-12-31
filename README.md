@@ -224,9 +224,17 @@ front of the dashboard and API routes.
 
 ## Deployment checklist
 
-1. Set all required environment variables in Vercel.
-2. Run `npm run migrate` against the production database.
+1. Set all required environment variables in Vercel, including `TREG_TOKEN`,
+   `TREG_ROUTE_MAX_COST_USD`, and `CRON_SECRET`. Environment changes only apply to new
+   deployments — push a commit or click Redeploy after editing variables.
+2. Run `npm run migrate` against the production database (migration `0005` adds
+   `background_jobs` and `workflow_schedules`; it is idempotent and safe to re-run).
 3. Set `PYRO_PUBLIC_URL` + `PYRO_WEBHOOK_SECRET` for durable Apify workflow callbacks.
 4. Set export endpoints/tokens to enable real dispatch.
-5. Verify `/overview` and `/settings` show connected providers and accurate budget state.
-6. Complete `docs/PHASE0.md` items for the legacy scraper/key rotation.
+5. Confirm the cron job `/api/cron/tick` is registered in Vercel (from `apps/web/vercel.json`,
+   every 5 minutes) so background jobs, schedules, and waiting workflows advance without an
+   open dashboard. If the Vercel plan rejects sub-daily cron, relax the expression there and
+   use the Settings → "Run workers now" button or an external scheduler instead.
+6. Verify `/overview` and `/settings` show connected providers, `Treg.to` as active, and
+   accurate budget/job/audit state; `GET /api/health` should report `healthy`.
+7. Complete `docs/PHASE0.md` items for the legacy scraper/key rotation.

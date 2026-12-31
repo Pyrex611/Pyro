@@ -33,6 +33,7 @@ npm run seed         # optional local seed
 | `apps/web/components` | Design system: app shell, icons, modals, badges, notices, tables |
 | `apps/web/lib/providers` | NPPES, Apify, MoltSets, and Treg.to clients with guard rails |
 | `apps/web/lib/workflows` | Workflow definitions and durable resumable runtime |
+| `apps/web/lib/sequences` | End-to-end chained sequences built on the workflow runtime |
 | `apps/web/lib` | Budget ledger, exports, outcomes, field mappings, tool catalog |
 | `packages/core` | Domain types, dedupe, scoring, `NeonStore` ingestion, provenance, field discovery |
 | `packages/sources/gmaps` | Legacy self-hosted Google Maps adapter (optional) |
@@ -82,6 +83,19 @@ lead_outcomes (contacted → replied → meetings → won/lost) for feedback rep
 - **MoltSets** — contact resolution. Honors `Retry-After` / rate limits with bounded retries,
   terminal errors fail fast, requests are limited by `MOLTSETS_MAX_CONCURRENCY` (default 3).
 - **Legacy GMaps** — optional fallback shell; only active when `GMAPS_SERVICE_URL` is set.
+
+### Sequences (chaining)
+
+`/sequences` exposes end-to-end chains defined in `apps/web/lib/sequences/definitions.ts`
+and executed by the same durable workflow runtime. A chain links tools across providers and
+feeds each step's discoveries forward: discovered clinic domains fan out into decision-maker
+searches, discovered people fan out into verified work-email (and optional phone) lookups, and
+the summary step renders the resolved contacts as the final output. Shipped chains:
+
+- **Clinic → Verified Decision-Maker Contact** — Treg Maps → Treg people search → Treg verified email → optional phone
+- **NPPES Registry → Maps → Verified Contact** — NPPES → Apify Maps → Treg decision makers → Treg verified email → optional phone
+- **Company Sourcing → Decision-Maker Verified Email** — Treg company search → Anymail Finder decision-maker email
+- **Domains → Decision Makers → Verified Contacts** — paste domains → Treg people search → verified email → optional phone
 
 ### Durable workflows
 

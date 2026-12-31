@@ -1,22 +1,34 @@
 import type { FieldDefinition } from "../manifest";
 import { NPPES_NICHE_PRESETS } from "../providers/nppes";
 import { normalizeDomain } from "@pyro/core/normalize";
+import { listSequenceDefinitions } from "../sequences/definitions";
+
+export interface ContextPerson {
+  name?: string;
+  title?: string;
+  linkedinUrl?: string;
+  domain?: string;
+  email?: string;
+  phone?: string;
+}
 
 export interface WorkflowContext {
   leadIds: string[];
   domains: string[];
+  people: ContextPerson[];
   stepOutputs: Record<string, any>;
 }
 
 export type StepInputResolution =
   | { input: Record<string, any> }
+  | { inputs: Record<string, any>[] }
   | { skip: string };
 
 export interface WorkflowStepDefinition {
   key: string;
   label: string;
   description?: string;
-  type: "nppes" | "apify" | "moltsets" | "summary";
+  type: "nppes" | "apify" | "moltsets" | "treg" | "summary";
   providerId?: string;
   toolId?: string;
   buildInput(runInput: Record<string, any>, context: WorkflowContext): StepInputResolution;
@@ -24,6 +36,7 @@ export interface WorkflowStepDefinition {
 
 export interface WorkflowDefinition {
   id: string;
+  kind?: "workflow" | "sequence";
   name: string;
   shortDescription: string;
   description: string;
@@ -220,11 +233,18 @@ const clinicResearch: WorkflowDefinition = {
 const WORKFLOW_DEFINITIONS: WorkflowDefinition[] = [localClinicAcquisition, clinicResearch];
 
 export function getWorkflowDefinition(id: string): WorkflowDefinition | undefined {
-  return WORKFLOW_DEFINITIONS.find((def) => def.id === id);
+  return (
+    WORKFLOW_DEFINITIONS.find((def) => def.id === id) ||
+    listSequenceDefinitions().find((def) => def.id === id)
+  );
 }
 
 export function listWorkflowDefinitions(): WorkflowDefinition[] {
   return WORKFLOW_DEFINITIONS;
+}
+
+export function listAllWorkflowDefinitions(): WorkflowDefinition[] {
+  return [...WORKFLOW_DEFINITIONS, ...listSequenceDefinitions()];
 }
 
 export function normalizeWorkflowInput(
@@ -274,6 +294,7 @@ export function normalizeWorkflowInput(
 export function toPublicWorkflowDefinition(definition: WorkflowDefinition) {
   return {
     id: definition.id,
+    kind: definition.kind ?? "workflow",
     name: definition.name,
     shortDescription: definition.shortDescription,
     description: definition.description,

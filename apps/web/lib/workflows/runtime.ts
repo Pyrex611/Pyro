@@ -2,12 +2,13 @@ import "server-only";
 import type { Pool, PoolClient } from "pg";
 import { getDbPool } from "@/lib/db";
 import { config } from "@/lib/config";
-import { chargeBudget } from "@/lib/budget";
+import { chargeBudget, BudgetExceededError } from "@/lib/budget";
 import { getToolSpec } from "@/lib/tool-catalog";
 import {
   NeonStore,
   generateDedupeKey,
   type LeadCandidate,
+  type RawRecord,
 } from "@pyro/core";
 import { GENERIC_DOMAINS, normalizeDomain } from "@pyro/core/normalize";
 import { searchNppesRegistry } from "@/lib/providers/nppes";
@@ -17,11 +18,12 @@ import {
   fetchApifyDatasetItems,
   mapApifyDatasetItems,
 } from "@/lib/providers/apify";
-import { executeMoltsetsTool, loadExcludedDomains } from "@/lib/provider-dispatch";
+import { executeMoltsetsTool, executeTregTool, loadExcludedDomains } from "@/lib/provider-dispatch";
 import {
   getWorkflowDefinition,
   normalizeWorkflowInput,
   WorkflowInputError,
+  type ContextPerson,
   type WorkflowContext,
   type WorkflowStepDefinition,
 } from "./definitions";
@@ -77,6 +79,7 @@ type StepExecutionResult =
       output: Record<string, any>;
       leadIds?: string[];
       domains?: string[];
+      people?: ContextPerson[];
       runId?: string;
     }
   | { kind: "waiting" };
@@ -94,9 +97,22 @@ function errorMessage(err: unknown): string {
 
 function normalizeContext(raw: unknown): WorkflowContext {
   const value = (raw && typeof raw === "object" ? raw : {}) as Record<string, any>;
+  const people: ContextPerson[] = Array.isArray(value.people)
+    ? value.people
+        .filter((person: any) => person && typeof person === "object" && typeof person.name === "string" && person.name.trim())
+        .map((person: any) => ({
+          name: String(person.name).trim(),
+          ...(typeof person.title === "string" && person.title.trim() ? { title: person.title.trim() } : {}),
+          ...(typeof person.linkedinUrl === "string" && person.linkedinUrl.trim() ? { linkedinUrl: person.linkedinUrl.trim() } : {}),
+          ...(typeof person.domain === "string" && person.domain.trim() ? { domain: person.domain.trim() } : {}),
+          ...(typeof person.email === "string" && person.email.trim() ? { email: person.email.trim() } : {}),
+          ...(typeof person.phone === "string" && person.phone.trim() ? { phone: person.phone.trim() } : {}),
+        }))
+    : [];
   return {
     leadIds: Array.isArray(value.leadIds) ? value.leadIds.map(String) : [],
     domains: Array.isArray(value.domains) ? value.domains.map(String) : [],
+    people,
     stepOutputs:
       value.stepOutputs && typeof value.stepOutputs === "object" && !Array.isArray(value.stepOutputs)
         ? value.stepOutputs
@@ -104,18 +120,63 @@ function normalizeContext(raw: unknown): WorkflowContext {
   };
 }
 
+function personKey(person: ContextPerson): string {
+  return `${(person.name || "").toLowerCase()}|${(person.domain || "").toLowerCase()}|${person.linkedinUrl || ""}`;
+}
+
+function mergePeople(base: ContextPerson[], incoming: ContextPerson[]): ContextPerson[] {
+  const byKey = new Map<string, ContextPerson>();
+  for (const person of [...base, ...incoming]) {
+    if (!person.name) continue;
+    const key = personKey(person);
+    const existing = byKey.get(key) || {};
+    const merged: ContextPerson = { name: person.name };
+    for (const field of ["title", "linkedinUrl", "domain", "email", "phone"] as const) {
+      const value = person[field] || existing[field];
+      if (value) merged[field] = value;
+    }
+    byKey.set(key, merged);
+  }
+  return Array.from(byKey.values());
+}
+
 function mergeContext(
   base: WorkflowContext,
   stepKey: string,
   output: Record<string, any>,
   leadIds: string[] = [],
-  domains: string[] = []
+  domains: string[] = [],
+  people: ContextPerson[] = []
 ): WorkflowContext {
   return {
     leadIds: Array.from(new Set([...base.leadIds, ...leadIds])),
     domains: Array.from(new Set([...base.domains, ...domains])),
+    people: mergePeople(base.people, people),
     stepOutputs: { ...base.stepOutputs, [stepKey]: output },
   };
+}
+
+function extractPeopleFromCandidates(candidates: LeadCandidate[]): ContextPerson[] {
+  const people: ContextPerson[] = [];
+  for (const candidate of candidates) {
+    const dm = candidate.decisionMaker;
+    if (!dm?.name) continue;
+    const signal = (type: string): string | undefined => {
+      const value = candidate.signals?.find((entry: any) => entry?.type === type)?.value;
+      return typeof value === "string" && value.trim() ? value.trim() : undefined;
+    };
+    const domain =
+      (candidate.website ? normalizeDomain(candidate.website) : undefined) || signal("company_domain");
+    people.push({
+      name: dm.name,
+      title: dm.title,
+      email: dm.email,
+      phone: dm.phone,
+      linkedinUrl: signal("linkedin_url"),
+      domain,
+    });
+  }
+  return people;
 }
 
 async function resolveLeadContext(
@@ -211,7 +272,8 @@ async function completeStep(
   output: Record<string, any>,
   leadIds: string[] = [],
   domains: string[] = [],
-  runId?: string
+  runId?: string,
+  people: ContextPerson[] = []
 ): Promise<void> {
   await client.query(
     `UPDATE workflow_steps
@@ -220,7 +282,7 @@ async function completeStep(
      WHERE id = $3`,
     [JSON.stringify(output), runId ?? null, step.id]
   );
-  const mergedContext = mergeContext(normalizeContext(run.context), step.step_key, output, leadIds, domains);
+  const mergedContext = mergeContext(normalizeContext(run.context), step.step_key, output, leadIds, domains, people);
   await client.query(
     `UPDATE workflow_runs SET context = $1::jsonb, updated_at = NOW(), error = NULL WHERE id = $2`,
     [JSON.stringify(mergedContext), run.id]
@@ -326,6 +388,7 @@ async function executeNppesStep(
       runId,
       leadIds,
       domains,
+      people: extractPeopleFromCandidates(result.candidates),
       output: {
         runId,
         recordsFound: result.rawRecords.length,
@@ -386,10 +449,108 @@ async function executeMoltsetsStep(
       runId,
       leadIds,
       domains,
+      people: extractPeopleFromCandidates(candidates),
       output: {
         runId,
         recordsFound: rawRecords.length,
         recordsDeduped: dedupedCount,
+      },
+    };
+  } catch (err) {
+    await markRunFailed(client, runId, err);
+    throw err;
+  }
+}
+
+async function executeTregStep(
+  client: PoolClient,
+  pool: Pool,
+  run: WorkflowRunRow,
+  step: WorkflowStepRow,
+  stepInputs: Record<string, any>[]
+): Promise<StepExecutionResult> {
+  const toolId = step.tool_id || "";
+  const spec = getToolSpec("treg", toolId);
+  if (!spec) throw new Error(`Unknown Treg tool: ${toolId}`);
+
+  const inputs = stepInputs.length ? stepInputs : [{}];
+  const storedInput = inputs.length === 1 ? inputs[0]! : { inputs };
+  const runId = await createRunRow(client, run.id, `treg:${toolId}`, { ...storedInput, toolId }, "running");
+
+  try {
+    const rawRecords: RawRecord[] = [];
+    const candidates: LeadCandidate[] = [];
+    const calls: Array<Record<string, any>> = [];
+    const errors: string[] = [];
+    let firstError: unknown;
+    let costUsd = 0;
+
+    for (const input of inputs) {
+      await chargeBudget(pool, spec.estimateUnits(input), {
+        providerId: "treg",
+        toolId,
+        runId,
+        workflowRunId: run.id,
+        metadata: { workflowId: run.workflow_id, stepKey: step.step_key },
+      });
+      try {
+        const res = await executeTregTool(toolId, input);
+        rawRecords.push(...res.rawRecords);
+        candidates.push(...res.candidates);
+        const meta = res.metadata || {};
+        if (typeof meta.costUsd === "number") costUsd += meta.costUsd;
+        calls.push({
+          records: res.rawRecords.length,
+          servedBy: meta.servedBy ?? null,
+          verdict: meta.verdict ?? null,
+          emailFound: meta.emailFound ?? null,
+        });
+      } catch (err) {
+        if (err instanceof BudgetExceededError) throw err;
+        if (!firstError) firstError = err;
+        errors.push(errorMessage(err));
+      }
+    }
+
+    if (calls.length === 0 && firstError) throw firstError;
+
+    const store = new NeonStore(config.databaseUrl);
+    const batch = rawRecords.map((raw, i) => ({ raw, candidate: candidates[i]! }));
+    let dedupedCount = 0;
+    try {
+      dedupedCount = rawRecords.length ? await store.ingestBatch(runId, `treg:${toolId}`, batch) : 0;
+    } finally {
+      await store.close().catch(() => {});
+    }
+
+    await updateRunSucceeded(client, runId, {
+      recordsRaw: rawRecords.length,
+      recordsDeduped: dedupedCount,
+      resultMeta: {
+        toolId,
+        calls: inputs.length,
+        okCalls: calls.length,
+        errors: errors.slice(0, 5),
+      },
+      spend: costUsd > 0 ? { tregUsd: Math.round(costUsd * 1_000_000) / 1_000_000 } : {},
+    });
+
+    const { leadIds, domains } = await resolveLeadContext(client, candidates);
+    return {
+      kind: "completed",
+      runId,
+      leadIds,
+      domains,
+      people: extractPeopleFromCandidates(candidates),
+      output: {
+        runId,
+        toolId,
+        recordsFound: rawRecords.length,
+        recordsDeduped: dedupedCount,
+        calls: inputs.length,
+        okCalls: calls.length,
+        errors: errors.slice(0, 5),
+        costUsd: Math.round(costUsd * 1_000_000) / 1_000_000,
       },
     };
   } catch (err) {
@@ -478,6 +639,7 @@ async function resumeApifyStep(
       output: Record<string, any>;
       leadIds: string[];
       domains: string[];
+      people: ContextPerson[];
       runId: string | null;
     }
 > {
@@ -527,6 +689,7 @@ async function resumeApifyStep(
     runId,
     leadIds,
     domains,
+    people: extractPeopleFromCandidates(candidates),
     output: {
       runId,
       apifyRunId: step.apify_run_id,
@@ -568,11 +731,34 @@ async function executeSummaryStep(
     [leadIds]
   );
   const personnelRes = await client.query(
-    `SELECT COUNT(*)::int AS personnel_count FROM personnel WHERE company_id = ANY($1::uuid[])`,
+    `SELECT COUNT(*)::int AS personnel_count,
+            COUNT(*) FILTER (WHERE direct_email IS NOT NULL)::int AS contacts_with_email,
+            COUNT(*) FILTER (WHERE direct_phone IS NOT NULL)::int AS contacts_with_phone
+     FROM personnel WHERE company_id = ANY($1::uuid[])`,
+    [leadIds]
+  );
+  const resultsRes = await client.query(
+    `SELECT l.id, l.name, l.website, l.domain, l.city, l.state, l.score, l.email, l.phone_e164,
+            l.decision_maker,
+            COALESCE((
+              SELECT jsonb_agg(jsonb_build_object(
+                'name', p.full_name,
+                'title', p.title,
+                'email', p.direct_email,
+                'phone', p.direct_phone,
+                'linkedin_url', p.linkedin_url
+              ) ORDER BY p.is_primary_decision_maker DESC, p.created_at ASC)
+              FROM personnel p WHERE p.company_id = l.id
+            ), '[]'::jsonb) AS contacts
+     FROM leads l
+     WHERE l.id = ANY($1::uuid[])
+     ORDER BY l.score DESC
+     LIMIT 50`,
     [leadIds]
   );
 
   const metrics = metricsRes.rows[0] || {};
+  const personnel = personnelRes.rows[0] || {};
   const output = {
     totalLeads: Number(metrics.total_leads ?? 0),
     qualifiedLeads: Number(metrics.qualified_leads ?? 0),
@@ -580,8 +766,11 @@ async function executeSummaryStep(
     withPhone: Number(metrics.with_phone ?? 0),
     withDomain: Number(metrics.with_domain ?? 0),
     withDecisionMaker: Number(metrics.with_decision_maker ?? 0),
-    personnelCount: Number(personnelRes.rows[0]?.personnel_count ?? 0),
+    personnelCount: Number(personnel.personnel_count ?? 0),
+    contactsWithEmail: Number(personnel.contacts_with_email ?? 0),
+    contactsWithPhone: Number(personnel.contacts_with_phone ?? 0),
     uniqueDomains: context.domains.length,
+    results: resultsRes.rows,
   };
 
   return { kind: "completed", output, leadIds, domains: [] };
@@ -592,10 +781,12 @@ async function executeStep(
   pool: Pool,
   run: WorkflowRunRow,
   step: WorkflowStepRow,
-  stepInput: Record<string, any>
+  stepInputs: Record<string, any>[]
 ): Promise<StepExecutionResult> {
+  const stepInput = stepInputs[0] ?? {};
   if (step.step_type === "nppes") return executeNppesStep(client, pool, run, step, stepInput);
   if (step.step_type === "moltsets") return executeMoltsetsStep(client, pool, run, step, stepInput);
+  if (step.step_type === "treg") return executeTregStep(client, pool, run, step, stepInputs);
   if (step.step_type === "apify") return startApifyStep(client, pool, run, step, stepInput);
   if (step.step_type === "summary") return executeSummaryStep(client, run);
   throw new Error(`Unknown workflow step type: ${step.step_type}`);
@@ -647,7 +838,8 @@ async function runAdvanceLoop(client: PoolClient, pool: Pool, runId: string): Pr
           resumed.output,
           resumed.leadIds,
           resumed.domains,
-          resumed.runId ?? undefined
+          resumed.runId ?? undefined,
+          resumed.people
         );
         continue;
       } catch (err) {
@@ -696,13 +888,14 @@ async function runAdvanceLoop(client: PoolClient, pool: Pool, runId: string): Pr
       continue;
     }
 
-    const stepInput = resolution.input;
+    const stepInputs = "inputs" in resolution ? resolution.inputs : [resolution.input];
+    const storedInput = "inputs" in resolution ? { inputs: resolution.inputs } : resolution.input;
     await client.query(
       `UPDATE workflow_steps
        SET input = $1::jsonb, status = 'running', started_at = COALESCE(started_at, NOW()),
            error = NULL, updated_at = NOW()
        WHERE id = $2`,
-      [JSON.stringify(stepInput), step.id]
+      [JSON.stringify(storedInput), step.id]
     );
     await client.query(
       `UPDATE workflow_runs
@@ -712,7 +905,7 @@ async function runAdvanceLoop(client: PoolClient, pool: Pool, runId: string): Pr
     );
 
     try {
-      const result = await executeStep(client, pool, run, step, stepInput);
+      const result = await executeStep(client, pool, run, step, stepInputs);
       if (result.kind === "waiting") {
         await client.query(
           `UPDATE workflow_runs SET status = 'waiting', updated_at = NOW() WHERE id = $1`,
@@ -720,7 +913,7 @@ async function runAdvanceLoop(client: PoolClient, pool: Pool, runId: string): Pr
         );
         return;
       }
-      await completeStep(client, run, step, result.output, result.leadIds, result.domains, result.runId);
+      await completeStep(client, run, step, result.output, result.leadIds, result.domains, result.runId, result.people);
     } catch (err) {
       await failWorkflow(client, runId, step.id, step.run_id, err);
       return;
@@ -805,7 +998,7 @@ export async function createWorkflowRun(
         definition.id,
         definition.name,
         JSON.stringify(input),
-        JSON.stringify({ leadIds: [], domains: [], stepOutputs: {} }),
+        JSON.stringify({ leadIds: [], domains: [], people: [], stepOutputs: {} }),
         callbackBaseUrl,
       ]
     );

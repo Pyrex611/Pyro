@@ -265,4 +265,10 @@ export const Icon = {
       <path d="m13 6 6 6-6 6" />
     </svg>
   ),
+  chain: (p: IconProps) => (
+    <svg {...base(p)}>
+      <path d="M10 13a5 5 0 0 0 7.1.1l2.4-2.4a5 5 0 0 0-7.1-7.1L11 5" />
+      <path d="M14 11a5 5 0 0 0-7.1-.1L4.5 13.3a5 5 0 0 0 7.1 7.1L13 19" />
+    </svg>
+  ),
 } as const;

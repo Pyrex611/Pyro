@@ -57,9 +57,103 @@ const OUTPUT_LABELS: Record<string, string> = {
   withDecisionMaker: "With decision-maker",
   personnelCount: "Personnel records",
   uniqueDomains: "Unique domains",
+  contactsWithEmail: "Contacts with email",
+  contactsWithPhone: "Contacts with phone",
+  calls: "API calls",
+  okCalls: "Successful calls",
+  costUsd: "Provider spend (USD)",
+  emailFound: "Email found",
   runId: "Linked run",
   apifyRunId: "Apify run",
 };
+
+interface ResultContact {
+  name?: string;
+  title?: string;
+  email?: string;
+  phone?: string;
+  linkedin_url?: string;
+}
+
+interface ResultRow {
+  id: string;
+  name: string;
+  website?: string | null;
+  domain?: string | null;
+  city?: string | null;
+  state?: string | null;
+  score?: number | null;
+  email?: string | null;
+  phone_e164?: string | null;
+  contacts?: ResultContact[];
+}
+
+function ResultsTable({ results }: { results: ResultRow[] }) {
+  if (!results.length) return null;
+  return (
+    <div className="overflow-hidden rounded-lg border border-[var(--border)]">
+      <div className="border-b border-[var(--border)] bg-[var(--surface-2)] px-3 py-2">
+        <div className="eyebrow">Final output — resolved contacts</div>
+      </div>
+      <div className="table-wrap">
+        <table className="table">
+          <thead>
+            <tr>
+              <th>Clinic / company</th>
+              <th>Location</th>
+              <th>Decision maker</th>
+              <th>Verified email</th>
+              <th>Phone</th>
+            </tr>
+          </thead>
+          <tbody>
+            {results.map((row) => {
+              const contacts = row.contacts && row.contacts.length ? row.contacts : [];
+              const primary = contacts[0];
+              return (
+                <tr key={row.id}>
+                  <td className="text-xs font-medium text-ink">
+                    {row.website ? (
+                      <a href={row.website} target="_blank" rel="noreferrer" className="text-brand hover:underline">
+                        {row.name}
+                      </a>
+                    ) : (
+                      row.name
+                    )}
+                    {row.domain && <div className="font-mono text-[10px] text-ink-muted">{row.domain}</div>}
+                  </td>
+                  <td className="whitespace-nowrap text-xs text-ink-secondary">
+                    {row.city && row.state ? `${row.city}, ${row.state}` : "—"}
+                  </td>
+                  <td className="text-xs">
+                    {contacts.length ? (
+                      <div className="space-y-1">
+                        {contacts.slice(0, 3).map((contact, idx) => (
+                          <div key={idx}>
+                            <span className="font-medium text-ink">{contact.name || "—"}</span>
+                            {contact.title && <span className="text-ink-muted"> · {contact.title}</span>}
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <span className="text-ink-muted">Unresolved</span>
+                    )}
+                  </td>
+                  <td className="font-mono text-[11px] text-ink-secondary">
+                    {contacts.find((c) => c.email)?.email || row.email || "—"}
+                  </td>
+                  <td className="font-mono text-[11px] text-ink-secondary">
+                    {contacts.find((c) => c.phone)?.phone || row.phone_e164 || "—"}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
 
 function OutputGrid({ output }: { output: Record<string, any> }) {
   if (!output || Object.keys(output).length === 0) return null;
@@ -325,6 +419,9 @@ export default function WorkflowRunPage() {
               {step.error && <Notice tone="danger">{step.error}</Notice>}
 
               <OutputGrid output={step.output || {}} />
+              {Array.isArray(step.output?.results) && step.output.results.length > 0 && (
+                <ResultsTable results={step.output.results as ResultRow[]} />
+              )}
 
               <div className="flex flex-wrap gap-4 text-[11px] text-ink-muted">
                 {step.started_at && <span>Started {new Date(step.started_at).toLocaleString()}</span>}

@@ -10,6 +10,7 @@ const navItems = [
   { href: "/overview", label: "Overview", icon: Icon.grid },
   { href: "/sources", label: "Sources", icon: Icon.layers },
   { href: "/workflows", label: "Workflows", icon: Icon.workflow },
+  { href: "/sequences", label: "Sequences", icon: Icon.chain },
   { href: "/runs", label: "Runs", icon: Icon.activity },
   { href: "/leads", label: "Leads", icon: Icon.target },
   { href: "/suppression", label: "Suppression", icon: Icon.shield },

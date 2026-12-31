@@ -48,7 +48,11 @@ export async function executeTregTool(toolId: string, input: Record<string, any>
   if (toolId === "people-search") {
     return searchTregPeople({
       domain: input.domain ? String(input.domain) : undefined,
-      title: input.title ? String(input.title) : undefined,
+      title: Array.isArray(input.title)
+        ? input.title.map(String)
+        : input.title
+          ? String(input.title)
+          : undefined,
       location: input.location ? String(input.location) : undefined,
       query: input.query ? String(input.query) : undefined,
       country: input.country ? String(input.country) : undefined,

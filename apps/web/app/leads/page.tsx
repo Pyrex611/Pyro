@@ -376,7 +376,7 @@ export default function LeadsPage() {
       if (!res.ok) throw new Error(data?.error || `Export failed (${res.status})`);
       setActionMessage({
         tone: "success",
-        text: `Exported ${data.count} lead(s) to Midas${data.skipped?.length ? ` · ${data.skipped.length} suppressed skipped` : ""}.`,
+        text: `Exported ${data.count} contact(s) to Midas${data.skipped?.length ? ` · ${data.skipped.length} skipped` : ""}.`,
       });
       setSelectedIds(new Set());
       await loadData();

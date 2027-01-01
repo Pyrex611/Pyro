@@ -1,5 +1,11 @@
 import { normalizeDomain, normalizePhone } from "@pyro/core/normalize";
 import { toCsvString } from "./csv";
+import {
+  buildMidasContactRows,
+  MIDAS_IMPORT_MAPPING,
+  type MidasContactRow,
+  type MidasRoleAddressMode,
+} from "./midas";
 
 export const EXPORT_TARGETS = ["midas", "crm", "csv"] as const;
 export type ExportTarget = (typeof EXPORT_TARGETS)[number];
@@ -116,6 +122,9 @@ export interface ExportDispatchContext {
   exportId: string;
   midasUrl?: string;
   midasToken?: string;
+  midasCampaignId?: string;
+  midasRoleAddressMode?: MidasRoleAddressMode;
+  midasRows?: MidasContactRow[];
   crmUrl?: string;
   crmToken?: string;
   fetchImpl?: typeof fetch;
@@ -159,6 +168,33 @@ export async function dispatchExport(
       error: target === "midas" ? "MIDAS_EXPORT_URL is not configured." : "CRM_EXPORT_URL is not configured.",
     };
   }
+  if (target === "midas" && !token) {
+    return {
+      ok: false,
+      status: "failed",
+      response: {},
+      error: "MIDAS_EXPORT_TOKEN is not configured.",
+    };
+  }
+
+  const roleAddressMode = context.midasRoleAddressMode ?? "skip";
+  const midasRows =
+    target === "midas"
+      ? (context.midasRows ??
+        buildMidasContactRows(leads, [], buildSuppressionIndex([]), { roleAddressMode }).rows)
+      : undefined;
+  const payload =
+    target === "midas"
+      ? {
+          source: "pyro",
+          exportId: context.exportId,
+          sentAt,
+          ...(context.midasCampaignId ? { campaignId: context.midasCampaignId } : {}),
+          roleAddressMode,
+          rows: midasRows,
+          mapping: MIDAS_IMPORT_MAPPING,
+        }
+      : { source: "pyro", exportId: context.exportId, sentAt, leads };
 
   const fetchImpl = context.fetchImpl ?? fetch;
   try {
@@ -167,15 +203,11 @@ export async function dispatchExport(
       headers: {
         "content-type": "application/json",
         "x-pyro-export-id": context.exportId,
+        ...(target === "midas" ? { "idempotency-key": `pyro-export-${context.exportId}` } : {}),
         ...(token ? { authorization: `Bearer ${token}` } : {}),
       },
-      body: JSON.stringify({
-        source: "pyro",
-        exportId: context.exportId,
-        sentAt,
-        leads,
-      }),
-      signal: AbortSignal.timeout(context.timeoutMs ?? 20_000),
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(context.timeoutMs ?? (target === "midas" ? 45_000 : 20_000)),
     });
     const text = await res.text().catch(() => "");
     let body: Record<string, unknown> = {};

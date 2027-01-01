@@ -83,34 +83,69 @@ describe("export dispatch", () => {
     expect(result.filename).toMatch(/^pyro_export_abcdef12_/);
   });
 
-  it("posts leads to the Midas endpoint with auth and export id headers", async () => {
+  it("posts contact-level rows to the Midas endpoint with auth and idempotency headers", async () => {
     const fetchMock = vi.fn(async () =>
-      new Response(JSON.stringify({ accepted: 1 }), { status: 200, headers: { "content-type": "application/json" } })
+      new Response(JSON.stringify({ imported: 1, importedEmails: ["sarah@glow.example.com"] }), {
+        status: 201,
+        headers: { "content-type": "application/json" },
+      })
     );
     const result = await dispatchExport("midas", [lead()], {
       exportId: "export-1",
-      midasUrl: "https://midas.example.com/api/leads/import",
+      midasUrl: "https://midas.example.com/api/integrations/pyro/import",
       midasToken: "secret-token",
+      midasCampaignId: "camp_123",
       fetchImpl: fetchMock as any,
     });
     expect(result.ok).toBe(true);
-    expect(result.response).toMatchObject({ statusCode: 200, accepted: 1 });
+    expect(result.response).toMatchObject({ statusCode: 201, imported: 1 });
     const [, init] = fetchMock.mock.calls[0] as any[];
     expect(init.headers.authorization).toBe("Bearer secret-token");
     expect(init.headers["x-pyro-export-id"]).toBe("export-1");
+    expect(init.headers["idempotency-key"]).toBe("pyro-export-export-1");
     const body = JSON.parse(init.body);
-    expect(body).toMatchObject({ source: "pyro", exportId: "export-1" });
-    expect(body.leads[0].decisionMaker.name).toBe("Sarah Vance");
+    expect(body).toMatchObject({
+      source: "pyro",
+      exportId: "export-1",
+      campaignId: "camp_123",
+      roleAddressMode: "skip",
+      mapping: {
+        email: "email",
+        nameMode: "single",
+        nameCol: "name",
+        companyCol: "company",
+        positionCol: "position",
+      },
+    });
+    expect(body.leads).toBeUndefined();
+    expect(body.rows).toHaveLength(1);
+    expect(body.rows[0]).toMatchObject({
+      email: "sarah@glow.example.com",
+      name: "Sarah Vance",
+      company: "Glow Aesthetics",
+      position: "Medical Director",
+      source: "pyro",
+      externalId: "11111111-1111-1111-1111-111111111111",
+      pyro_lead_id: "11111111-1111-1111-1111-111111111111",
+    });
   });
 
-  it("fails closed when the target endpoint is unconfigured or returns an error", async () => {
+  it("fails closed when the target endpoint or token is unconfigured or returns an error", async () => {
     const missing = await dispatchExport("midas", [lead()], { exportId: "x" });
     expect(missing.ok).toBe(false);
     expect(missing.error).toMatch(/MIDAS_EXPORT_URL/);
 
+    const missingToken = await dispatchExport("midas", [lead()], {
+      exportId: "x",
+      midasUrl: "https://midas.example.com/api/integrations/pyro/import",
+    });
+    expect(missingToken.ok).toBe(false);
+    expect(missingToken.error).toMatch(/MIDAS_EXPORT_TOKEN/);
+
     const failing = await dispatchExport("midas", [lead()], {
       exportId: "x",
-      midasUrl: "https://midas.example.com/api/leads/import",
+      midasUrl: "https://midas.example.com/api/integrations/pyro/import",
+      midasToken: "secret-token",
       fetchImpl: (async () => new Response("nope", { status: 503 })) as any,
     });
     expect(failing.ok).toBe(false);

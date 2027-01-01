@@ -16,8 +16,15 @@ export const config = {
     const n = Number.parseFloat((process.env.APIFY_MAX_CHARGE_USD_PER_RUN ?? "").trim());
     return Number.isFinite(n) && n > 0 ? n : undefined;
   })(),
-  midasExportUrl: (process.env.MIDAS_EXPORT_URL ?? "").trim(),
-  midasExportToken: (process.env.MIDAS_EXPORT_TOKEN ?? "").trim(),
+  midasExportUrl: (
+    process.env.MIDAS_EXPORT_URL || "https://midas.pyrexxai.com/api/integrations/pyro/import"
+  ).trim(),
+  midasExportToken: (process.env.MIDAS_EXPORT_TOKEN ?? process.env.MIDAS_API_KEY ?? "").trim(),
+  midasWebhookSecret: (process.env.MIDAS_WEBHOOK_SECRET ?? "").trim(),
+  midasCampaignId: (process.env.MIDAS_CAMPAIGN_ID ?? "").trim(),
+  midasRoleAddressMode: (process.env.MIDAS_ROLE_ADDRESS_MODE ?? "").trim().toLowerCase() === "allow"
+    ? ("allow" as const)
+    : ("skip" as const),
   crmExportUrl: (process.env.CRM_EXPORT_URL ?? "").trim(),
   crmExportToken: (process.env.CRM_EXPORT_TOKEN ?? "").trim(),
   publicUrl: (

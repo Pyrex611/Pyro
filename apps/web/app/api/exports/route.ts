@@ -10,9 +10,11 @@ import {
   exportLeadRow,
   preflightExport,
 } from "@/lib/exports";
+import { buildMidasContactRows, type BuildMidasContactsResult } from "@/lib/midas";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 const ExportSchema = z.object({
   target: z.enum(EXPORT_TARGETS),
@@ -66,10 +68,37 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    let midasContacts: BuildMidasContactsResult | null = null;
+    if (target === "midas") {
+      const personnelRes = await pool.query(
+        `SELECT id, company_id, full_name, first_name, last_name, title, direct_email, direct_phone
+         FROM personnel WHERE company_id = ANY($1::uuid[])`,
+        [allowed.map((lead) => lead.id)]
+      );
+      midasContacts = buildMidasContactRows(allowed, personnelRes.rows, suppression, {
+        roleAddressMode: config.midasRoleAddressMode,
+      });
+      if (!midasContacts.rows.length) {
+        return apiError(422, "No importable contacts found for Midas.", "no_importable_contacts", {
+          skipped: [...skipped, ...midasContacts.skipped],
+          summary: midasContacts.summary,
+        });
+      }
+    }
+    const allSkipped = midasContacts ? [...skipped, ...midasContacts.skipped] : skipped;
+    const itemCount = midasContacts ? midasContacts.rows.length : allowed.length;
+    const responseWithSkips = (response: Record<string, unknown>) =>
+      midasContacts
+        ? {
+            ...response,
+            skipped: { summary: midasContacts.summary, items: midasContacts.skipped.slice(0, 200) },
+          }
+        : response;
+
     const created = await pool.query(
       `INSERT INTO exports (target, lead_ids, status, item_count, response)
        VALUES ($1, $2, 'pending', $3, '{}'::jsonb) RETURNING id`,
-      [target, allowed.map((lead) => lead.id), allowed.length]
+      [target, allowed.map((lead) => lead.id), itemCount]
     );
     exportId = String(created.rows[0].id);
 
@@ -77,6 +106,9 @@ export async function POST(req: NextRequest) {
       exportId: exportId!,
       midasUrl: config.midasExportUrl || undefined,
       midasToken: config.midasExportToken || undefined,
+      midasCampaignId: config.midasCampaignId || undefined,
+      midasRoleAddressMode: config.midasRoleAddressMode,
+      midasRows: midasContacts?.rows,
       crmUrl: config.crmExportUrl || undefined,
       crmToken: config.crmExportToken || undefined,
     });
@@ -84,11 +116,19 @@ export async function POST(req: NextRequest) {
     if (!result.ok) {
       await pool.query(
         `UPDATE exports SET status = 'failed', error = $1, response = $2::jsonb, completed_at = NOW() WHERE id = $3`,
-        [result.error ?? "Export failed", JSON.stringify(result.response ?? {}), exportId]
+        [result.error ?? "Export failed", JSON.stringify(responseWithSkips(result.response ?? {})), exportId]
       );
       await pool.query(
         `INSERT INTO audit_log (action, actor, details) VALUES ('export.failed', 'operator', $1::jsonb)`,
-        [JSON.stringify({ exportId, target, count: allowed.length, skipped: skipped.length, error: result.error })]
+        [
+          JSON.stringify({
+            exportId,
+            target,
+            count: itemCount,
+            skipped: allSkipped.length,
+            error: result.error,
+          }),
+        ]
       );
       return NextResponse.json(
         {
@@ -97,15 +137,17 @@ export async function POST(req: NextRequest) {
           code: "dispatch_failed",
           exportId,
           target,
-          skipped,
+          skipped: allSkipped,
+          ...(midasContacts ? { summary: midasContacts.summary } : {}),
         },
         { status: 502 }
       );
     }
 
+    const storedResponse = responseWithSkips(result.response ?? {});
     await pool.query(
       `UPDATE exports SET status = 'completed', response = $1::jsonb, completed_at = NOW() WHERE id = $2`,
-      [JSON.stringify(result.response ?? {}), exportId]
+      [JSON.stringify(storedResponse), exportId]
     );
     await pool.query(
       `UPDATE leads
@@ -117,7 +159,21 @@ export async function POST(req: NextRequest) {
     );
     await pool.query(
       `INSERT INTO audit_log (action, actor, details) VALUES ('export.completed', 'operator', $1::jsonb)`,
-      [JSON.stringify({ exportId, target, count: allowed.length, skipped: skipped.length })]
+      [
+        JSON.stringify({
+          exportId,
+          target,
+          count: itemCount,
+          skipped: allSkipped.length,
+          ...(midasContacts
+            ? {
+                contacts: midasContacts.rows.length,
+                leadsWithContacts: new Set(midasContacts.rows.map((row) => row.externalId)).size,
+                skippedReasons: midasContacts.summary,
+              }
+            : {}),
+        }),
+      ]
     );
 
     return NextResponse.json(
@@ -125,9 +181,10 @@ export async function POST(req: NextRequest) {
         ok: true,
         exportId,
         target,
-        count: allowed.length,
-        skipped,
-        response: result.response,
+        count: itemCount,
+        skipped: allSkipped,
+        ...(midasContacts ? { summary: midasContacts.summary } : {}),
+        response: storedResponse,
         ...(result.csv ? { csv: result.csv, filename: result.filename } : {}),
       },
       { status: 201 }

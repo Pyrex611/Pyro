@@ -1,4 +1,5 @@
 import { NPPES_NICHE_PRESETS } from "@/lib/providers/nppes";
+import { US_STATES } from "@/lib/us-states";
 
 export type FieldType = "text" | "number" | "select";
 
@@ -42,7 +43,7 @@ export const nppesManifest: ProviderManifest = {
       description: "Discover verified medical practices and directors across US cities and states with official CMS taxonomy codes.",
       fields: [
         { name: "city", label: "City", type: "text", placeholder: "Columbus", default: "Columbus" },
-        { name: "state", label: "State (2-Letter Code)", type: "text", placeholder: "OH", default: "OH" },
+        { name: "state", label: "State", type: "select", default: "OH", options: US_STATES },
         {
           name: "taxonomy_description",
           label: "Niche",

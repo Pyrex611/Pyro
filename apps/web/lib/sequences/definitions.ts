@@ -1,6 +1,7 @@
 import type { FieldDefinition } from "../manifest";
 import type { WorkflowContext, WorkflowDefinition } from "../workflows/definitions";
 import { NPPES_NICHE_PRESETS } from "../providers/nppes";
+import { US_STATES } from "../us-states";
 import { normalizeDomain } from "@pyro/core/normalize";
 
 function splitList(value: unknown): string[] {
@@ -185,7 +186,7 @@ const nppesToVerifiedContact: WorkflowDefinition = {
     "Apify Maps results + Treg per-call/success fees. Spend is recorded in the budget ledger; caps apply only when configured in BUDGET_CAPS.",
   fields: [
     { name: "city", label: "City", type: "text", placeholder: "Columbus", default: "Columbus", required: true },
-    { name: "state", label: "State (2-letter)", type: "text", placeholder: "OH", default: "OH", required: true },
+    { name: "state", label: "State", type: "select", default: "OH", options: US_STATES, required: true },
     { name: "postal_code", label: "ZIP Code (Optional)", type: "text", placeholder: "43215", default: "" },
     {
       name: "taxonomy_description",

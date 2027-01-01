@@ -21,7 +21,7 @@ describe("workflow definitions", () => {
     expect(input.city).toBe("Columbus");
     expect(input.state).toBe("OH");
     expect(input.nppes_limit).toBe(25);
-    expect(input.taxonomy_description).toBe("Dental Clinic/Center");
+    expect(input.taxonomy_description).toBe("Dental");
     expect(input.enumeration_type).toBe("NPI-2");
   });
 

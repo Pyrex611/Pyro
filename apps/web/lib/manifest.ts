@@ -48,10 +48,10 @@ export const nppesManifest: ProviderManifest = {
           name: "taxonomy_description",
           label: "Niche",
           type: "select",
-          default: "Dental Clinic/Center",
+          default: "Dental",
           options: NPPES_NICHE_PRESETS.map((p) => ({ label: p.label, value: p.value })),
           helperText:
-            "\"Practice/Clinic\" options return the clinic's real name + its registered decision-maker in one record (Dental & Therapeutic only - NPPES has no clinic-level record type for MedSpas, so those options search the individual clinician instead and won't show a clinic name attached; that's a gap in what NPPES tracks, not a bug here). Selecting a niche also sets Entity Type below for you - you can still override it.",
+            "\"Practice/Clinic\" options return the clinic's real name + its registered decision-maker in one record (Dental, Therapeutic, Physical Therapy & Audiology; NPPES has no clinic-level record type for MedSpas, Chiropractic, Weight Loss, or HRT, so those options search the individual clinician instead and won't show a clinic name attached; that's a gap in what NPPES tracks, not a bug here). Selecting a niche also sets Entity Type below for you - you can still override it.",
         },
         {
           name: "enumeration_type",

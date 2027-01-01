@@ -192,7 +192,7 @@ const nppesToVerifiedContact: WorkflowDefinition = {
       name: "taxonomy_description",
       label: "NPPES Niche / Taxonomy",
       type: "select",
-      default: "Dental Clinic/Center",
+      default: "Dental",
       options: NPPES_NICHE_PRESETS.map((preset) => ({ label: preset.label, value: preset.value })),
     },
     {

@@ -76,7 +76,7 @@ const localClinicAcquisition: WorkflowDefinition = {
       name: "taxonomy_description",
       label: "NPPES Niche / Taxonomy",
       type: "select",
-      default: "Dental Clinic/Center",
+      default: "Dental",
       options: taxonomyOptions,
     },
     {

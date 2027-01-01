@@ -33,9 +33,12 @@ export interface NormalizedNppesInput {
 }
 
 /**
- * Niche-driven NPPES taxonomy presets for PyrexxAI's 3 target niches: MedSpas,
- * Dental Clinics, Therapeutic Clinics. Values are real NUCC Health Care Provider
- * Taxonomy descriptions (nucc.org) and NPPES text-matches against this field.
+ * Niche-driven NPPES taxonomy presets for PyrexxAI's clinic verticals: MedSpas,
+ * Dental Clinics, Therapeutic Clinics, Chiropractic, Physical Therapy, Audiology,
+ * Medical Weight Loss (GLP-1), Hormone Therapy (HRT). Values are NUCC Health Care
+ * Provider Taxonomy fragments that the live NPPES API accepts (it rejects
+ * comma-joined descriptions such as "Clinic/Center, Dental"), and NPPES
+ * text-matches against its taxonomy description field.
  *
  * Dental Clinics and Therapeutic Clinics have real NUCC ORGANIZATIONAL
  * taxonomies (NPI-2), so one record carries the clinic name and its authorized
@@ -44,7 +47,15 @@ export interface NormalizedNppesInput {
  * clinic name.
  */
 export interface NppesNichePreset {
-  group: "MedSpas" | "Dental Clinics" | "Therapeutic Clinics";
+  group:
+    | "MedSpas"
+    | "Dental Clinics"
+    | "Therapeutic Clinics"
+    | "Chiropractic Clinics"
+    | "Physical Therapy & Sports Rehab"
+    | "Audiology Clinics"
+    | "Medical Weight Loss (GLP-1)"
+    | "Hormone Therapy (HRT)";
   label: string;
   value: string;
   recommendedEnumerationType: "" | "NPI-1" | "NPI-2";
@@ -57,15 +68,26 @@ export const NPPES_NICHE_PRESETS: NppesNichePreset[] = [
   { group: "MedSpas", label: "MedSpas — Nurse Practitioner / Injector (individual)", value: "Nurse Practitioner", recommendedEnumerationType: "NPI-1" },
   { group: "MedSpas", label: "MedSpas — Family Medicine Director (individual)", value: "Family Medicine", recommendedEnumerationType: "NPI-1" },
 
-  { group: "Dental Clinics", label: "Dental Clinics — Practice/Clinic (recommended)", value: "Dental Clinic/Center", recommendedEnumerationType: "NPI-2" },
+  { group: "Dental Clinics", label: "Dental Clinics — Practice/Clinic (recommended)", value: "Dental", recommendedEnumerationType: "NPI-2" },
   { group: "Dental Clinics", label: "Dental Clinics — General Dentist (individual)", value: "Dentist", recommendedEnumerationType: "NPI-1" },
   { group: "Dental Clinics", label: "Dental Clinics — Pediatric Dentistry (individual)", value: "Pediatric Dentistry", recommendedEnumerationType: "NPI-1" },
   { group: "Dental Clinics", label: "Dental Clinics — Orthodontics (individual)", value: "Orthodontics and Dentofacial Orthopedics", recommendedEnumerationType: "NPI-1" },
 
-  { group: "Therapeutic Clinics", label: "Therapeutic Clinics — Practice/Clinic (recommended)", value: "Mental Health Clinic/Center", recommendedEnumerationType: "NPI-2" },
-  { group: "Therapeutic Clinics", label: "Therapeutic Clinics — Professional Counselor (individual)", value: "Professional Counselor", recommendedEnumerationType: "NPI-1" },
+  { group: "Therapeutic Clinics", label: "Therapeutic Clinics — Practice/Clinic (recommended)", value: "Mental Health", recommendedEnumerationType: "NPI-2" },
+  { group: "Therapeutic Clinics", label: "Therapeutic Clinics — Counselor (individual)", value: "Counselor", recommendedEnumerationType: "NPI-1" },
   { group: "Therapeutic Clinics", label: "Therapeutic Clinics — Marriage & Family Therapist (individual)", value: "Marriage & Family Therapist", recommendedEnumerationType: "NPI-1" },
-  { group: "Therapeutic Clinics", label: "Therapeutic Clinics — Clinical Psychologist (individual)", value: "Clinical Psychologist", recommendedEnumerationType: "NPI-1" },
+  { group: "Therapeutic Clinics", label: "Therapeutic Clinics — Psychologist (individual)", value: "Psychologist", recommendedEnumerationType: "NPI-1" },
+
+  { group: "Chiropractic Clinics", label: "Chiropractic Clinics — Chiropractor (individual)", value: "Chiropractor", recommendedEnumerationType: "NPI-1" },
+
+  { group: "Physical Therapy & Sports Rehab", label: "Physical Therapy & Sports Rehab — Practice/Clinic (recommended)", value: "Physical Therapy", recommendedEnumerationType: "NPI-2" },
+  { group: "Physical Therapy & Sports Rehab", label: "Physical Therapy & Sports Rehab — Physical Therapist (individual)", value: "Physical Therapist", recommendedEnumerationType: "NPI-1" },
+
+  { group: "Audiology Clinics", label: "Audiology Clinics — Practice/Clinic (recommended)", value: "Hearing and Speech", recommendedEnumerationType: "NPI-2" },
+  { group: "Audiology Clinics", label: "Audiology Clinics — Audiologist (individual)", value: "Audiologist", recommendedEnumerationType: "NPI-1" },
+
+  { group: "Medical Weight Loss (GLP-1)", label: "Medical Weight Loss (GLP-1) — Obesity Medicine (individual)", value: "Obesity Medicine", recommendedEnumerationType: "NPI-1" },
+  { group: "Hormone Therapy (HRT)", label: "Hormone Therapy (HRT) — Endocrinologist (individual)", value: "Endocrinology", recommendedEnumerationType: "NPI-1" },
 ];
 
 function toTitleCase(str?: string): string {

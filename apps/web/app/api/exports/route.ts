@@ -91,7 +91,7 @@ export async function POST(req: NextRequest) {
       midasContacts
         ? {
             ...response,
-            skipped: { summary: midasContacts.summary, items: midasContacts.skipped.slice(0, 200) },
+            pyroSkipped: { summary: midasContacts.summary, items: midasContacts.skipped.slice(0, 200) },
           }
         : response;
 
